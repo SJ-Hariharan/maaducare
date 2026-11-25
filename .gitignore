@@ -1,0 +1,25 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+*.egg-info/
+# Runtime data (never commit farmer media or databases)
+backend/var/
+var/
+*.db
+# Secrets
+.env
+.env.*
+!.env.example
+# Frontend
+node_modules/
+frontend/dist/
+frontend/test-results/
+frontend/playwright-report/
+# ML artefacts / datasets (licences: see docs/AI_EVALUATION.md)
+ml/data/
+ml/runs/
+*.pt
+*.pth
+.DS_Store

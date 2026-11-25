@@ -1,0 +1,322 @@
+"""Recording sessions and resumable chunked media upload.
+
+Flow (docs/API.md):
+  POST /recordings                      -> PENDING (idempotent on client_ref)
+  POST /recordings/{id}/media           -> media slot (declared type/size validated)
+  PUT  /media/{id}/chunk?offset=N       -> raw bytes; recording becomes UPLOADING
+  GET  /media/{id}/upload               -> bytes_received (resume point after a dropped connection)
+  POST /media/{id}/complete             -> magic-byte check, size, ffprobe duration, SHA-256, stored
+  POST /recordings/{id}/submit          -> job row + queue -> QUEUED (worker takes it from there)
+"""
+from __future__ import annotations
+
+import uuid
+from datetime import datetime, timezone
+
+import sqlalchemy as sa
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from sqlalchemy.orm import Session
+
+from app.api.serial import media_out
+from app.core import audit
+from app.core.config import get_settings
+from app.core.db import get_db
+from app.core.deps import accessible_farm_ids_query, can_access_farm, get_animal_or_404, get_current_user
+from app.core.storage import get_storage
+from app.models import (
+    Animal,
+    EvidenceItem,
+    Farm,
+    HealthObservation,
+    InsuranceCase,
+    MediaAsset,
+    RecordingSession,
+    User,
+)
+from app.models.enums import (
+    AnimalStatus,
+    CaseStatus,
+    EvidenceRole,
+    MediaKind,
+    RecordingStatus,
+    Role,
+    UploadStatus,
+)
+from app.schemas.common import (
+    JobOut,
+    MediaOut,
+    MediaSlotIn,
+    ObservationOut,
+    RecordingIn,
+    RecordingOut,
+    ResultOut,
+)
+from app.services import evidence_checks, events
+from app.services import media as mediasvc
+from app.worker.queue import enqueue_recording
+
+router = APIRouter(tags=["recordings"])
+EDITABLE = (RecordingStatus.PENDING, RecordingStatus.UPLOADING)
+
+
+def _get_recording(db: Session, user: User, rec_id: uuid.UUID, scope: str = "media") -> RecordingSession:
+    rec = db.get(RecordingSession, rec_id)
+    if rec is None or not can_access_farm(db, user, db.get(Farm, rec.farm_id), scope):  # type: ignore[arg-type]
+        raise HTTPException(404, "recording_not_found")
+    return rec
+
+
+def _get_asset_for_upload(db: Session, user: User, asset_id: uuid.UUID) -> MediaAsset:
+    asset = db.get(MediaAsset, asset_id)
+    if asset is None or asset.uploaded_by_id != user.id:
+        raise HTTPException(404, "media_not_found")
+    return asset
+
+
+def recording_out(db: Session, rec: RecordingSession, user: User) -> RecordingOut:
+    out = RecordingOut.model_validate(rec)
+    out.media = [media_out(m, user) for m in rec.media if m.deleted_at is None]
+    out.results = [ResultOut.model_validate(r) for r in rec.results]
+    out.jobs = [JobOut.model_validate(j) for j in rec.jobs]
+    animal = db.get(Animal, rec.animal_id)
+    out.animal_name = animal.name or animal.local_id
+    if rec.observation_id and can_access_farm(db, user, db.get(Farm, rec.farm_id), "health"):
+        from app.api.animals import _obs_out
+
+        o = db.get(HealthObservation, rec.observation_id)
+        out.observation = _obs_out(db, o) if o else None
+    else:
+        out.results = [r for r in out.results if r.module != "triage"]
+    return out
+
+
+@router.post("/recordings", response_model=RecordingOut, status_code=201)
+def create_recording(body: RecordingIn, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    if user.role not in (Role.farmer, Role.vet):
+        raise HTTPException(403, "role_cannot_record")
+    animal = get_animal_or_404(db, user, body.animal_id, "write" if user.role == Role.farmer else "health_write")
+    if not body.consent_storage:
+        raise HTTPException(422, "consent_storage_required")
+    if animal.status != AnimalStatus.active and body.purpose.value != "insurance":
+        raise HTTPException(422, "animal_not_active")
+    if body.client_ref:
+        existing = db.execute(sa.select(RecordingSession).where(
+            RecordingSession.client_ref == body.client_ref, RecordingSession.created_by_id == user.id)).scalar()
+        if existing:
+            return recording_out(db, existing, user)  # retry of a create whose response was lost
+    if body.observation_id:
+        o = db.get(HealthObservation, body.observation_id)
+        if o is None or o.animal_id != animal.id:
+            raise HTTPException(422, "observation_must_belong_to_animal")
+    if body.insurance_case_id:
+        c = db.get(InsuranceCase, body.insurance_case_id)
+        if c is None or c.animal_id != animal.id:
+            raise HTTPException(422, "case_must_belong_to_animal")
+    rec = RecordingSession(animal_id=animal.id, farm_id=animal.farm_id, created_by_id=user.id, **body.model_dump(exclude={"animal_id"}))
+    db.add(rec)
+    db.flush()
+    audit.record(db, action="recording.create", entity_type="recording", entity_id=rec.id, actor=user,
+                 farm_id=animal.farm_id, details={"purpose": body.purpose.value, "consent_research": body.consent_research})
+    db.commit()
+    db.refresh(rec)
+    return recording_out(db, rec, user)
+
+
+@router.get("/recordings", response_model=list[RecordingOut])
+def list_recordings(animal_id: uuid.UUID | None = None, status: RecordingStatus | None = None,
+                    limit: int = Query(50, le=200), user: User = Depends(get_current_user),
+                    db: Session = Depends(get_db)):
+    q = sa.select(RecordingSession).where(RecordingSession.farm_id.in_(accessible_farm_ids_query(user, "media")))
+    if animal_id:
+        q = q.where(RecordingSession.animal_id == animal_id)
+    if status:
+        q = q.where(RecordingSession.status == status)
+    recs = db.execute(q.order_by(RecordingSession.created_at.desc()).limit(limit)).scalars().all()
+    return [recording_out(db, r, user) for r in recs]
+
+
+@router.get("/recordings/{rec_id}", response_model=RecordingOut)
+def get_recording(rec_id: uuid.UUID, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    return recording_out(db, _get_recording(db, user, rec_id), user)
+
+
+@router.post("/recordings/{rec_id}/media", response_model=MediaOut, status_code=201)
+def create_media_slot(rec_id: uuid.UUID, body: MediaSlotIn, user: User = Depends(get_current_user),
+                      db: Session = Depends(get_db)):
+    s = get_settings()
+    rec = _get_recording(db, user, rec_id)
+    if rec.created_by_id != user.id:
+        raise HTTPException(404, "recording_not_found")
+    if rec.status not in EDITABLE:
+        raise HTTPException(409, "recording_already_submitted")
+    if len([m for m in rec.media if m.deleted_at is None]) >= 8:
+        raise HTTPException(422, "too_many_files")
+    mime = body.mime_type.split(";")[0].strip().lower()
+    if body.kind == MediaKind.video:
+        if not mime.startswith("video/"):
+            raise HTTPException(422, "unsupported_video_type")
+        if body.size_bytes > s.max_video_bytes:
+            raise HTTPException(413, "video_too_large")
+    else:
+        if mime not in mediasvc.ALLOWED_IMAGE:
+            raise HTTPException(422, "unsupported_image_type")
+        if body.size_bytes > s.max_image_bytes:
+            raise HTTPException(413, "image_too_large")
+    asset_id = uuid.uuid4()
+    asset = MediaAsset(
+        id=asset_id, farm_id=rec.farm_id, animal_id=rec.animal_id, recording_id=rec.id, uploaded_by_id=user.id,
+        kind=body.kind, declared_mime=mime, original_filename=(body.filename or "")[:200] or None,
+        storage_key=f"objects/{datetime.now(timezone.utc):%Y/%m}/{asset_id}", declared_size=body.size_bytes,
+        client_captured_at=body.captured_at, capture_source=body.capture_source,
+        evidence_role=body.evidence_role.value if body.evidence_role else None,
+        latitude=round(body.latitude, 3) if body.latitude is not None else None,
+        longitude=round(body.longitude, 3) if body.longitude is not None else None,
+    )
+    db.add(asset)
+    db.commit()
+    db.refresh(asset)
+    return media_out(asset, user)
+
+
+@router.put("/media/{asset_id}/chunk", response_model=MediaOut)
+async def upload_chunk(asset_id: uuid.UUID, request: Request, offset: int = Query(ge=0),
+                       user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    s = get_settings()
+    asset = _get_asset_for_upload(db, user, asset_id)
+    if asset.upload_status in (UploadStatus.stored, UploadStatus.rejected):
+        raise HTTPException(409, f"upload_{asset.upload_status.value}")
+    data = await request.body()
+    if len(data) == 0 or len(data) > s.upload_chunk_max_bytes:
+        raise HTTPException(413, "chunk_size_invalid")
+    if offset + len(data) > asset.declared_size:
+        raise HTTPException(413, "exceeds_declared_size")
+    storage = get_storage()
+    try:
+        received = storage.append_part(str(asset.id), offset, data)
+    except ValueError:
+        raise HTTPException(409, f"offset_mismatch:{storage.part_size(str(asset.id))}")
+    asset.bytes_received = received
+    asset.upload_status = UploadStatus.uploading
+    rec = db.get(RecordingSession, asset.recording_id)
+    if rec.status == RecordingStatus.PENDING:
+        rec.status = RecordingStatus.UPLOADING
+    db.commit()
+    return media_out(asset, user)
+
+
+@router.get("/media/{asset_id}/upload", response_model=MediaOut)
+def upload_status(asset_id: uuid.UUID, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    asset = _get_asset_for_upload(db, user, asset_id)
+    if asset.upload_status in (UploadStatus.pending, UploadStatus.uploading):
+        asset.bytes_received = get_storage().part_size(str(asset.id))  # disk is the truth after a crash
+        db.commit()
+    return media_out(asset, user)
+
+
+def _reject(db: Session, asset: MediaAsset, reason: str, status_code: int = 422):
+    asset.upload_status = UploadStatus.rejected
+    asset.rejection_reason = reason
+    p = get_storage().local_path(f"incoming/{asset.id}.part")
+    if p.exists():
+        p.unlink()
+    db.commit()
+    raise HTTPException(status_code, reason)
+
+
+@router.post("/media/{asset_id}/complete", response_model=MediaOut)
+def complete_upload(asset_id: uuid.UUID, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    s = get_settings()
+    asset = _get_asset_for_upload(db, user, asset_id)
+    if asset.upload_status == UploadStatus.stored:
+        return media_out(asset, user)  # idempotent
+    if asset.upload_status == UploadStatus.rejected:
+        raise HTTPException(409, "upload_rejected")
+    storage = get_storage()
+    size = storage.part_size(str(asset.id))
+    if size != asset.declared_size:
+        raise HTTPException(409, f"incomplete_upload:{size}/{asset.declared_size}")
+    with open(storage.local_path(f"incoming/{asset.id}.part"), "rb") as f:
+        head = f.read(64)
+    detected = mediasvc.sniff(head)
+    if detected is None:
+        _reject(db, asset, "unrecognised_file_type")
+    if detected == "image/heic":
+        _reject(db, asset, "heic_not_supported_use_jpeg")
+    if asset.kind == MediaKind.video and detected not in mediasvc.ALLOWED_VIDEO:
+        _reject(db, asset, "content_is_not_a_supported_video")
+    if asset.kind == MediaKind.image and detected not in mediasvc.ALLOWED_IMAGE:
+        _reject(db, asset, "content_is_not_a_supported_image")
+    asset.detected_mime = detected
+    if asset.kind == MediaKind.video:
+        try:
+            info = mediasvc.probe(storage.local_path(f"incoming/{asset.id}.part"))
+        except mediasvc.ProbeError as e:
+            _reject(db, asset, f"video_unreadable:{e}")
+        dur = info.get("duration_s")
+        if dur is not None and dur > s.max_video_seconds:
+            _reject(db, asset, "video_too_long")
+        if dur is not None and dur < s.min_video_seconds:
+            _reject(db, asset, "video_too_short")
+        if (info.get("width") or 0) * (info.get("height") or 0) > 4096 * 4096:
+            _reject(db, asset, "video_resolution_too_high")
+        asset.media_info, asset.duration_s = info, dur
+        asset.width, asset.height = info.get("width"), info.get("height")
+    asset.sha256 = storage.finalize(str(asset.id), asset.storage_key)
+    asset.bytes_received = size
+    asset.upload_status = UploadStatus.stored
+    asset.stored_at = datetime.now(timezone.utc)
+    audit.record(db, action="media.stored", entity_type="media_asset", entity_id=asset.id, actor=user,
+                 farm_id=asset.farm_id, details={"sha256": asset.sha256, "bytes": size, "mime": detected})
+    db.commit()
+    return media_out(asset, user)
+
+
+@router.post("/recordings/{rec_id}/submit", response_model=RecordingOut)
+def submit_recording(rec_id: uuid.UUID, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    rec = _get_recording(db, user, rec_id)
+    if rec.created_by_id != user.id:
+        raise HTTPException(404, "recording_not_found")
+    if rec.status not in EDITABLE:
+        return recording_out(db, rec, user)  # idempotent: already submitted
+    stored = [m for m in rec.media if m.upload_status == UploadStatus.stored and m.deleted_at is None]
+    if not stored:
+        raise HTTPException(422, "no_completed_media")
+    if any(m.upload_status in (UploadStatus.pending, UploadStatus.uploading) for m in rec.media if m.deleted_at is None):
+        raise HTTPException(409, "uploads_still_in_progress")
+    rec.submitted_at = datetime.now(timezone.utc)
+    if rec.insurance_case_id:
+        case = db.get(InsuranceCase, rec.insurance_case_id)
+        for m in stored:
+            role = EvidenceRole(m.evidence_role) if m.evidence_role else (
+                EvidenceRole.video if m.kind == MediaKind.video else EvidenceRole.other)
+            item = EvidenceItem(case_id=case.id, media_asset_id=m.id, role=role, added_by_id=user.id)
+            db.add(item)
+            db.flush()
+            evidence_checks.check_case_reuse(db, item)
+        if case.status == CaseStatus.evidence_requested:
+            case.status = CaseStatus.under_review
+    events.timeline(db, rec.animal_id, event_type="recording_submitted", ref_type="recording", ref_id=rec.id,
+                    summary={"purpose": rec.purpose.value, "files": len(stored)}, actor_id=user.id)
+    audit.record(db, action="recording.submit", entity_type="recording", entity_id=rec.id, actor=user,
+                 farm_id=rec.farm_id, details={"media": [str(m.id) for m in stored]})
+    db.commit()
+    enqueue_recording(db, rec)
+    db.refresh(rec)
+    return recording_out(db, rec, user)
+
+
+@router.delete("/media/{asset_id}", status_code=204)
+def delete_media(asset_id: uuid.UUID, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """Farmer deletes their own media. Files used as insurance evidence are under a retention hold."""
+    asset = db.get(MediaAsset, asset_id)
+    if asset is None or not can_access_farm(db, user, db.get(Farm, asset.farm_id), "write"):
+        raise HTTPException(404, "media_not_found")
+    if db.execute(sa.select(EvidenceItem.id).where(EvidenceItem.media_asset_id == asset.id)).first():
+        raise HTTPException(409, "retained_as_insurance_evidence")
+    storage = get_storage()
+    storage.delete(asset.storage_key)
+    storage.delete(f"derived/{asset.id}")
+    asset.deleted_at = datetime.now(timezone.utc)
+    audit.record(db, action="media.delete", entity_type="media_asset", entity_id=asset.id, actor=user,
+                 farm_id=asset.farm_id, details={"sha256": asset.sha256})
+    db.commit()
