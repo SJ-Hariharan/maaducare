@@ -147,8 +147,10 @@ def _actions_out(db: Session, case: InsuranceCase) -> list[ReviewActionOut]:
 def case_detail(case_id: uuid.UUID, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     case = _get_case(db, user, case_id)
     animal = db.get(Animal, case.animal_id)
+    evidence_asset_ids = [e.media_asset_id for e in case.evidence]
     flags = db.execute(sa.select(EvidenceFlag).where(
-        sa.or_(EvidenceFlag.case_id == case.id, EvidenceFlag.animal_id == case.animal_id))
+        sa.or_(EvidenceFlag.case_id == case.id, EvidenceFlag.animal_id == case.animal_id,
+               EvidenceFlag.media_asset_id.in_(evidence_asset_ids)))
         .order_by(EvidenceFlag.created_at.desc())).scalars().all()
     reg_media = db.execute(sa.select(MediaAsset).where(
         MediaAsset.animal_id == animal.id, MediaAsset.upload_status == UploadStatus.stored,

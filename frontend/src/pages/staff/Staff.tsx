@@ -130,8 +130,8 @@ function FlagCard({ f, onDone }: { f: Flag; onDone: () => void }) {
       {f.details.other_record === 'outside_your_access' && <p className="text-xs text-muted">Matching record belongs to a farm outside your access; a platform administrator can follow up.</p>}
       {f.resolution_note && <p className="mt-1 text-xs"><b>Note:</b> {f.resolution_note}</p>}
       {f.status === 'open' && (
-        <div className="mt-2 flex flex-wrap gap-2">
-          <Input value={note} onChange={(e) => setNote(e.target.value)} placeholder={t('staff.flag_note')} className="min-h-10 flex-1 text-sm" />
+        <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-3">
+          <Input value={note} onChange={(e) => setNote(e.target.value)} placeholder={t('staff.flag_note')} className="min-h-10 text-sm sm:col-span-3" />
           <Button size="md" variant="secondary" disabled={note.length < 3} onClick={() => m.mutate('acknowledged')}>{t('staff.flag_ack')}</Button>
           <Button size="md" variant="secondary" disabled={note.length < 3} onClick={() => m.mutate('dismissed')}>{t('staff.flag_dismiss')}</Button>
           <Button size="md" variant="secondary" disabled={note.length < 3} onClick={() => m.mutate('confirmed')}>{t('staff.flag_confirm')}</Button>

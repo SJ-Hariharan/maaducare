@@ -95,6 +95,14 @@ def check_asset(db: Session, asset: MediaAsset) -> list[dict]:
                                "other_farm_id": str(d.farm_id), "other_uploaded_at": d.created_at.isoformat(),
                                "same_farm": d.farm_id == asset.farm_id})
             findings.append({"type": ftype.value, "other_asset_id": str(d.id), "new": f is not None})
+            if other_animal:
+                # Mirror flag on the earlier record, so a reviewer of EITHER animal/case sees the reuse.
+                _flag(db, flag_type=ftype, severity=sev, farm_id=d.farm_id, animal_id=d.animal_id,
+                      media_asset_id=d.id, related_key=str(asset.id),
+                      explanation="An identical file (same SHA-256) was later submitted for a different animal record.",
+                      details={"check": "sha256", "sha256": asset.sha256, "other_asset_id": str(asset.id),
+                               "other_animal_id": str(asset.animal_id) if asset.animal_id else None,
+                               "other_farm_id": str(asset.farm_id), "same_farm": d.farm_id == asset.farm_id})
 
     # Near duplicates (perceptual hash) — catches re-compressed / resized copies.
     if asset.phash:

@@ -12,7 +12,11 @@ import { useI18n } from '../../i18n'
 
 export function Timeline({ animalId }: { animalId: string }) {
   const { t, lang } = useI18n()
-  const { data, isLoading } = useQuery({ queryKey: ['timeline', animalId], queryFn: () => api<TimelineEvent[]>(`/animals/${animalId}/timeline`) })
+  const { data, isLoading } = useQuery({
+    queryKey: ['timeline', animalId],
+    queryFn: () => api<TimelineEvent[]>(`/animals/${animalId}/timeline`),
+    refetchOnMount: 'always', // history must reflect recordings/checks done moments ago
+  })
   if (isLoading) return <Spinner />
   if (!data?.length) return <p className="text-sm text-muted">{t('timeline.empty')}</p>
   return (

@@ -1,0 +1,51 @@
+# Local/demo deployment. Production needs TLS, backups, secrets management and an S3-compatible
+# media store — see docs/DEPLOYMENT.md.
+name: maaducare
+x-backend-env: &backend-env
+  MC_ENV: ${MC_ENV:-development}
+  MC_SECRET_KEY: ${MC_SECRET_KEY:?set MC_SECRET_KEY in .env}
+  MC_DATABASE_URL: postgresql+psycopg://maaducare:${POSTGRES_PASSWORD:-maaducare}@db:5432/maaducare
+  MC_REDIS_URL: redis://redis:6379/0
+  MC_STORAGE_ROOT: /data/storage
+  MC_WEATHER_PROVIDER: ${MC_WEATHER_PROVIDER:-open-meteo}
+  MC_CORS_ORIGINS: '["http://localhost:8080"]'
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: maaducare
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-maaducare}
+      POSTGRES_DB: maaducare
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U maaducare"]
+      interval: 5s
+      retries: 10
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes: [redisdata:/data]
+  api:
+    build: ./backend
+    environment: *backend-env
+    command: sh -c "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000 --proxy-headers"
+    volumes: [media:/data/storage]
+    depends_on:
+      db: {condition: service_healthy}
+      redis: {condition: service_started}
+  worker:
+    build: ./backend
+    environment: *backend-env
+    command: python -m app.worker.run
+    volumes: [media:/data/storage]
+    depends_on: [api]
+  web:
+    build: ./frontend
+    ports: ["8080:80"]
+    depends_on: [api]
+
+volumes:
+  pgdata: {}
+  redisdata: {}
+  media: {}

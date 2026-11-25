@@ -29,6 +29,8 @@ export const en = {
   'err.unrecognised_file_type': 'This file is not a supported photo or video.', 'err.content_is_not_a_supported_video': 'This file is not a supported video.',
   'err.camera_denied': 'Camera permission was refused. Allow camera access in browser settings, or choose a video from the gallery.',
   'err.camera_unavailable': 'Live camera is not available in this browser. Use "Open phone camera" or the gallery instead.',
+  'err.animal_not_found': 'This animal is not in your records.', 'err.recording_not_found': 'This recording is not in your records.',
+  'err.case_not_found': 'This insurance case is not in your records.', 'err.farm_not_found': 'This farm is not in your records.',
   'err.consent_storage_required': 'Please agree to storage to submit.',
   'home.greeting': 'Vanakkam, {name}', 'home.quick_record': 'Record an animal', 'home.quick_record_sub': 'Video or photos → health & identity check',
   'home.health_check': 'Health check', 'home.health_check_sub': 'Tell us what you noticed',

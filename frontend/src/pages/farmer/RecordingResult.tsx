@@ -1,4 +1,5 @@
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useEffect } from 'react'
 import clsx from 'clsx'
 import { CheckCircle2, CircleSlash, FlaskConical, History, RotateCcw, TriangleAlert, XCircle } from 'lucide-react'
 import { Link, useParams } from 'react-router-dom'
@@ -9,12 +10,24 @@ import { Button, Card, ErrorNotice, Notice, PageHeader, Spinner } from '../../co
 import { fmtDateTime } from '../../lib/format'
 import { useI18n } from '../../i18n'
 
-export const useRecording = (id: string) =>
-  useQuery({
+export function useRecording(id: string) {
+  const qc = useQueryClient()
+  const q = useQuery({
     queryKey: ['recording', id],
     queryFn: () => api<Recording>(`/recordings/${id}`),
     refetchInterval: (q) => (q.state.data && ACTIVE_STATES.includes(q.state.data.status) ? 3000 : false),
   })
+  const status = q.data?.status
+  const animalId = q.data?.animal_id
+  useEffect(() => {
+    if (status && animalId && !ACTIVE_STATES.includes(status)) {
+      for (const key of [['timeline', animalId], ['animal', animalId], ['animals'], ['recordings'], ['unread']]) {
+        void qc.invalidateQueries({ queryKey: key })
+      }
+    }
+  }, [status, animalId, qc])
+  return q
+}
 
 const ORDER = ['triage', 'recording_suitability', 'media_quality', 'evidence_integrity', 'animal_presence', 'gait_screening']
 const STATUS_ICON = {

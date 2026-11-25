@@ -29,6 +29,9 @@ def test_6_exact_duplicate_across_animals_and_farms(client, make_farmer, jpeg_a,
     # ...nor the other farmer's record identifiers (review finding S2)
     assert "other_farm_id" not in flags[0]["details"] and "other_asset_id" not in flags[0]["details"]
     assert flags[0]["details"]["other_record"] == "outside_your_access"
+    # the EARLIER submission is flagged too, so farm 1's reviewer also sees the reuse
+    flags1 = client.get("/api/v1/evidence-flags", headers=f1["headers"]).json()
+    assert [fl["flag_type"] for fl in flags1] == ["cross_animal_reuse"] and flags1[0]["animal_id"] == a1["id"]
     # unrelated photo -> no findings
     _, rec3 = _photo(client, f2, a2["id"], jpeg_b)
     assert next(r for r in rec3["results"] if r["module"] == "evidence_integrity")["status"] == "ok"
