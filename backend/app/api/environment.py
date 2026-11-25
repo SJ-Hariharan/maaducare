@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 from typing import Literal
 
 import sqlalchemy as sa
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
 from app.core.db import get_db
@@ -56,6 +56,8 @@ def refresh_environment(farm_id: uuid.UUID, provider: Literal["open-meteo", "dem
     """Bounded (10 s timeout) provider call. On failure, the last stored advisory is returned with an error
     field — existing records are never discarded."""
     farm = get_farm_or_404(db, user, farm_id, "environment")
+    if provider == "demo" and user.role.value != "farmer":
+        raise HTTPException(403, "demo_weather_only_for_farm_owner")
     try:
         res = weather.assess_farm(db, farm, provider=provider, actor=user)
         db.commit()
@@ -67,7 +69,7 @@ def refresh_environment(farm_id: uuid.UUID, provider: Literal["open-meteo", "dem
 
 
 @router.get("/farms/{farm_id}/environment/history", response_model=list[AlertOut])
-def environment_history(farm_id: uuid.UUID, limit: int = Query(30, le=200), user: User = Depends(get_current_user),
+def environment_history(farm_id: uuid.UUID, limit: int = Query(30, ge=1, le=200), user: User = Depends(get_current_user),
                         db: Session = Depends(get_db)):
     farm = get_farm_or_404(db, user, farm_id, "environment")
     return db.execute(sa.select(EnvironmentalAlert).where(EnvironmentalAlert.farm_id == farm.id)

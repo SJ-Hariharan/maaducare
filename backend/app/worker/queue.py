@@ -51,7 +51,7 @@ def enqueue_recording(db: Session, rec: RecordingSession) -> ProcessingJob:
     db.add(job)
     rec.status = RecordingStatus.QUEUED
     rec.status_detail = None
-    db.commit()
+    db.commit()  # job row + QUEUED (+ the caller's pending changes) become durable together
     if get_settings().jobs_inline:
         from app.worker.tasks import run_inline
 
@@ -106,5 +106,34 @@ def sweep_stale(db: Session, queued_grace_s: int = 120) -> list[uuid.UUID]:
         db.flush()
         new = enqueue_recording(db, db.get(RecordingSession, job.recording_id))
         requeued.append(new.id)
+    lost_retries = db.execute(
+        sa.select(ProcessingJob).where(
+            ProcessingJob.status == JobStatus.retryable,
+            ProcessingJob.updated_at < now - timedelta(minutes=15),
+        )
+    ).scalars().all()
+    for job in lost_retries:
+        qid = _push(job)
+        if qid:
+            job.queue_job_id = qid
+            job.status = JobStatus.queued
+            requeued.append(job.id)
     db.commit()
+    _purge_stale_parts(db, now)
     return requeued
+
+
+def _purge_stale_parts(db: Session, now: datetime, max_age_h: int = 48) -> int:
+    """Abandoned partial uploads: delete bytes, mark the slot rejected (the farmer can re-send)."""
+    from app.core.storage import get_storage
+    from app.models import MediaAsset
+    from app.models.enums import UploadStatus
+
+    stale = db.execute(sa.select(MediaAsset).where(
+        MediaAsset.upload_status.in_([UploadStatus.pending, UploadStatus.uploading]),
+        MediaAsset.updated_at < now - timedelta(hours=max_age_h))).scalars().all()
+    for a in stale:
+        get_storage().delete(f"incoming/{a.id}.part")
+        a.upload_status, a.rejection_reason = UploadStatus.rejected, "upload_abandoned_48h"
+    db.commit()
+    return len(stale)

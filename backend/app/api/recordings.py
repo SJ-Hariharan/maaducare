@@ -57,6 +57,7 @@ from app.worker.queue import enqueue_recording
 
 router = APIRouter(tags=["recordings"])
 EDITABLE = (RecordingStatus.PENDING, RecordingStatus.UPLOADING)
+MAX_OPEN_SLOTS_PER_USER = 20  # stale partial uploads are purged by the worker sweeper after 48 h
 
 
 def _get_recording(db: Session, user: User, rec_id: uuid.UUID, scope: str = "media") -> RecordingSession:
@@ -76,7 +77,9 @@ def _get_asset_for_upload(db: Session, user: User, asset_id: uuid.UUID) -> Media
 def recording_out(db: Session, rec: RecordingSession, user: User) -> RecordingOut:
     out = RecordingOut.model_validate(rec)
     out.media = [media_out(m, user) for m in rec.media if m.deleted_at is None]
-    out.results = [ResultOut.model_validate(r) for r in rec.results]
+    latest_job = rec.jobs[-1].id if rec.jobs else None  # show the newest run; older runs stay stored
+    out.results = [ResultOut.model_validate(r) for r in rec.results
+                   if r.processing_job_id in (latest_job, None)]
     out.jobs = [JobOut.model_validate(j) for j in rec.jobs]
     animal = db.get(Animal, rec.animal_id)
     out.animal_name = animal.name or animal.local_id
@@ -124,7 +127,7 @@ def create_recording(body: RecordingIn, user: User = Depends(get_current_user), 
 
 @router.get("/recordings", response_model=list[RecordingOut])
 def list_recordings(animal_id: uuid.UUID | None = None, status: RecordingStatus | None = None,
-                    limit: int = Query(50, le=200), user: User = Depends(get_current_user),
+                    limit: int = Query(50, ge=1, le=200), user: User = Depends(get_current_user),
                     db: Session = Depends(get_db)):
     q = sa.select(RecordingSession).where(RecordingSession.farm_id.in_(accessible_farm_ids_query(user, "media")))
     if animal_id:
@@ -151,6 +154,11 @@ def create_media_slot(rec_id: uuid.UUID, body: MediaSlotIn, user: User = Depends
         raise HTTPException(409, "recording_already_submitted")
     if len([m for m in rec.media if m.deleted_at is None]) >= 8:
         raise HTTPException(422, "too_many_files")
+    open_slots = db.execute(sa.select(sa.func.count(MediaAsset.id)).where(
+        MediaAsset.uploaded_by_id == user.id,
+        MediaAsset.upload_status.in_([UploadStatus.pending, UploadStatus.uploading]))).scalar() or 0
+    if open_slots >= MAX_OPEN_SLOTS_PER_USER:
+        raise HTTPException(429, "too_many_unfinished_uploads")
     mime = body.mime_type.split(";")[0].strip().lower()
     if body.kind == MediaKind.video:
         if not mime.startswith("video/"):
@@ -182,12 +190,18 @@ def create_media_slot(rec_id: uuid.UUID, body: MediaSlotIn, user: User = Depends
 async def upload_chunk(asset_id: uuid.UUID, request: Request, offset: int = Query(ge=0),
                        user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     s = get_settings()
-    asset = _get_asset_for_upload(db, user, asset_id)
+    _get_asset_for_upload(db, user, asset_id)
+    buf = bytearray()
+    async for part in request.stream():  # never buffer more than one chunk's worth
+        buf.extend(part)
+        if len(buf) > s.upload_chunk_max_bytes:
+            raise HTTPException(413, "chunk_size_invalid")
+    data = bytes(buf)
+    if len(data) == 0:
+        raise HTTPException(413, "chunk_size_invalid")
+    asset = db.get(MediaAsset, asset_id, with_for_update=True)  # serialise with /complete
     if asset.upload_status in (UploadStatus.stored, UploadStatus.rejected):
         raise HTTPException(409, f"upload_{asset.upload_status.value}")
-    data = await request.body()
-    if len(data) == 0 or len(data) > s.upload_chunk_max_bytes:
-        raise HTTPException(413, "chunk_size_invalid")
     if offset + len(data) > asset.declared_size:
         raise HTTPException(413, "exceeds_declared_size")
     storage = get_storage()
@@ -226,12 +240,21 @@ def _reject(db: Session, asset: MediaAsset, reason: str, status_code: int = 422)
 @router.post("/media/{asset_id}/complete", response_model=MediaOut)
 def complete_upload(asset_id: uuid.UUID, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     s = get_settings()
-    asset = _get_asset_for_upload(db, user, asset_id)
+    _get_asset_for_upload(db, user, asset_id)
+    asset = db.get(MediaAsset, asset_id, with_for_update=True)
     if asset.upload_status == UploadStatus.stored:
         return media_out(asset, user)  # idempotent
     if asset.upload_status == UploadStatus.rejected:
         raise HTTPException(409, "upload_rejected")
     storage = get_storage()
+    if storage.exists(asset.storage_key) and storage.part_size(str(asset.id)) == 0:
+        # A previous /complete moved the file but its DB commit failed: finish that attempt.
+        from app.core.storage import sha256_file
+        asset.sha256 = sha256_file(storage.local_path(asset.storage_key))
+        asset.bytes_received = storage.local_path(asset.storage_key).stat().st_size
+        asset.upload_status, asset.stored_at = UploadStatus.stored, datetime.now(timezone.utc)
+        db.commit()
+        return media_out(asset, user)
     size = storage.part_size(str(asset.id))
     if size != asset.declared_size:
         raise HTTPException(409, f"incomplete_upload:{size}/{asset.declared_size}")
@@ -276,6 +299,7 @@ def submit_recording(rec_id: uuid.UUID, user: User = Depends(get_current_user), 
     rec = _get_recording(db, user, rec_id)
     if rec.created_by_id != user.id:
         raise HTTPException(404, "recording_not_found")
+    rec = db.get(RecordingSession, rec_id, with_for_update=True)  # two taps on "Send" -> one job
     if rec.status not in EDITABLE:
         return recording_out(db, rec, user)  # idempotent: already submitted
     stored = [m for m in rec.media if m.upload_status == UploadStatus.stored and m.deleted_at is None]
@@ -299,8 +323,7 @@ def submit_recording(rec_id: uuid.UUID, user: User = Depends(get_current_user), 
                     summary={"purpose": rec.purpose.value, "files": len(stored)}, actor_id=user.id)
     audit.record(db, action="recording.submit", entity_type="recording", entity_id=rec.id, actor=user,
                  farm_id=rec.farm_id, details={"media": [str(m.id) for m in stored]})
-    db.commit()
-    enqueue_recording(db, rec)
+    enqueue_recording(db, rec)  # creates the job and sets QUEUED in the same commit
     db.refresh(rec)
     return recording_out(db, rec, user)
 
@@ -313,10 +336,13 @@ def delete_media(asset_id: uuid.UUID, user: User = Depends(get_current_user), db
         raise HTTPException(404, "media_not_found")
     if db.execute(sa.select(EvidenceItem.id).where(EvidenceItem.media_asset_id == asset.id)).first():
         raise HTTPException(409, "retained_as_insurance_evidence")
-    storage = get_storage()
-    storage.delete(asset.storage_key)
-    storage.delete(f"derived/{asset.id}")
+    rec = db.get(RecordingSession, asset.recording_id) if asset.recording_id else None
+    if rec and rec.status in (RecordingStatus.QUEUED, RecordingStatus.PROCESSING, RecordingStatus.RETRYABLE):
+        raise HTTPException(409, "recording_is_being_processed")
     asset.deleted_at = datetime.now(timezone.utc)
     audit.record(db, action="media.delete", entity_type="media_asset", entity_id=asset.id, actor=user,
                  farm_id=asset.farm_id, details={"sha256": asset.sha256})
     db.commit()
+    storage = get_storage()  # remove bytes only once the deletion is durably recorded
+    storage.delete(asset.storage_key)
+    storage.delete(f"derived/{asset.id}")

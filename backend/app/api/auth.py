@@ -22,6 +22,7 @@ NOTICE_VERSION = "2026-11-v1"
 # move this to Redis (docs/KNOWN_LIMITATIONS.md).
 _attempts: dict[str, deque] = defaultdict(deque)
 MAX_ATTEMPTS, WINDOW_S = 8, 300
+_DUMMY_HASH = hash_password("not-a-real-password-placeholder")
 
 
 def _rate_limited(key: str) -> bool:
@@ -60,7 +61,8 @@ def login(body: LoginIn, request: Request, db: Session = Depends(get_db)):
     if _rate_limited(key):
         raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "too_many_attempts")
     user = db.execute(sa.select(User).where(User.phone == phone)).scalar()
-    if user is None or not user.is_active or not verify_password(body.password, user.password_hash):
+    ok = verify_password(body.password, user.password_hash if user else _DUMMY_HASH)  # same Argon2 cost either way
+    if user is None or not user.is_active or not ok:
         _attempts[key].append(time.monotonic())
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid_credentials")
     _attempts.pop(key, None)

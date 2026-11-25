@@ -26,6 +26,9 @@ def test_6_exact_duplicate_across_animals_and_farms(client, make_farmer, jpeg_a,
     assert "not" not in flags[0]["status"]  # open, awaiting human review
     # The first farmer's farm is not leaked through the flag list of farmer 2
     assert all(fl["farm_id"] == f2["farm"]["id"] for fl in flags)
+    # ...nor the other farmer's record identifiers (review finding S2)
+    assert "other_farm_id" not in flags[0]["details"] and "other_asset_id" not in flags[0]["details"]
+    assert flags[0]["details"]["other_record"] == "outside_your_access"
     # unrelated photo -> no findings
     _, rec3 = _photo(client, f2, a2["id"], jpeg_b)
     assert next(r for r in rec3["results"] if r["module"] == "evidence_integrity")["status"] == "ok"
@@ -122,3 +125,23 @@ def test_evidence_media_cannot_be_deleted(client, make_farmer, jpeg_a):
     c = client.post("/api/v1/insurance/cases", headers=f["headers"], json={"animal_id": a["id"], "case_type": "enrolment"}).json()
     mid, _ = _photo(client, f, a["id"], jpeg_a, insurance_case_id=c["id"])
     assert client.delete(f"/api/v1/media/{mid}", headers=f["headers"]).status_code == 409
+
+
+def test_decided_case_rules(client, make_farmer, make_staff, jpeg_a):
+    f = make_farmer()
+    a1, a2 = add_animal(client, f, "A1"), add_animal(client, f, "A2")
+    ins = make_staff(Role.insurer, OrgKind.insurer)
+    grant(f["farm"]["id"], ins["org_id"], f["user"]["id"], can_review_insurance=True, can_view_media=True)
+    hi = login(client, ins["phone"], "staff-pass-1")
+    case = client.post("/api/v1/insurance/cases", headers=f["headers"], json={"animal_id": a1["id"], "case_type": "enrolment"}).json()
+    other_mid, _ = _photo(client, f, a2["id"], jpeg_a)
+    # media of another animal cannot be attached to this case
+    assert client.post(f"/api/v1/insurance/cases/{case['id']}/evidence", headers=f["headers"],
+                       json={"media_asset_id": other_mid, "role": "registration_photo"}).status_code == 422
+    url = f"/api/v1/insurance/cases/{case['id']}/actions"
+    assert client.post(url, headers=hi, json={"kind": "decision", "decision": "not_verified", "note": "Tag unreadable"}).status_code == 201
+    assert client.post(url, headers=hi, json={"kind": "request_evidence", "note": "x"}).status_code == 409
+    assert client.post(url, headers=hi, json={"kind": "status_change", "status": "under_review"}).status_code == 422
+    assert client.post(url, headers=hi, json={"kind": "status_change", "status": "under_review", "note": "Farmer appealed"}).status_code == 201
+    d = client.get(f"/api/v1/insurance/cases/{case['id']}", headers=hi).json()
+    assert d["status"] == "under_review" and d["decision"] is None and len(d["actions"]) == 2

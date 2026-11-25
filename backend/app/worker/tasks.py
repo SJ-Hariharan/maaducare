@@ -36,9 +36,13 @@ class PermanentError(Exception):
     """Input can never be processed (corrupt/unsupported media) — do not retry."""
 
 
+_CURRENT_JOB: dict = {}
+
+
 def _result(db, rec, module, version, status, summary, details=None, limitations=None, asset=None,
             classification="operational"):
     r = AnalysisResult(recording_id=rec.id, media_asset_id=asset.id if asset else None, module=module,
+                       processing_job_id=_CURRENT_JOB.get(rec.id),
                        module_version=version, status=status, summary=summary, details=details or {},
                        limitations=limitations or [], classification=classification)
     db.add(r)
@@ -51,7 +55,10 @@ def _process_asset(db, rec, asset) -> dict:
     if not path.exists():
         raise FileNotFoundError(f"stored media missing for asset {asset.id}")
     if asset.kind == MediaKind.video:
-        info = asset.media_info or m.probe(path)
+        try:
+            info = asset.media_info or m.probe(path)
+        except m.ProbeError as e:
+            raise PermanentError(str(e)) from e
         frames = m.extract_frames(path, info.get("duration_s"))
         if not frames:
             raise PermanentError("no_frames_decoded")
@@ -153,9 +160,11 @@ def _ml_presence(db, rec, processed):
                 {"error": str(e)[:300]}, ["limit.experimental_module"], classification="experimental")
 
 
-def run_pipeline(db, rec: RecordingSession) -> RecordingStatus:
-    # Idempotent re-runs: clear results from a previous partial attempt.
-    db.execute(sa.delete(AnalysisResult).where(AnalysisResult.recording_id == rec.id))
+def run_pipeline(db, rec: RecordingSession, job_id=None) -> RecordingStatus:
+    # A retry of the SAME job replaces that job's partial output; earlier jobs' results stay as history.
+    _CURRENT_JOB[rec.id] = job_id
+    db.execute(sa.delete(AnalysisResult).where(AnalysisResult.recording_id == rec.id,
+                                               AnalysisResult.processing_job_id == job_id))
     assets = [a for a in rec.media if a.upload_status == UploadStatus.stored and a.deleted_at is None]
     if not assets:
         raise PermanentError("no_stored_media")
@@ -223,11 +232,15 @@ def process_recording(recording_id: str, job_id: str) -> str:
     db = SessionLocal()
     try:
         rec = db.get(RecordingSession, uuid.UUID(recording_id))
-        job = db.get(ProcessingJob, uuid.UUID(job_id))
+        job = db.get(ProcessingJob, uuid.UUID(job_id), with_for_update=True)  # row lock on PostgreSQL
         if rec is None or job is None:
             return "missing"
         if job.status in (JobStatus.succeeded, JobStatus.failed):
             return job.status.value  # duplicate delivery
+        if job.status == JobStatus.running and job.started_at is not None:
+            started = job.started_at if job.started_at.tzinfo else job.started_at.replace(tzinfo=timezone.utc)
+            if (datetime.now(timezone.utc) - started).total_seconds() < 600:
+                return "already_running"  # concurrent delivery while the first worker is alive
         job.status = JobStatus.running
         job.attempts += 1
         job.started_at = datetime.now(timezone.utc)
@@ -235,7 +248,7 @@ def process_recording(recording_id: str, job_id: str) -> str:
         rec.status_detail = None
         db.commit()
         try:
-            final = run_pipeline(db, rec)
+            final = run_pipeline(db, rec, job.id)
             job.status = JobStatus.succeeded
             job.finished_at = datetime.now(timezone.utc)
             _finish(db, rec, job, final)
@@ -269,7 +282,7 @@ def process_recording(recording_id: str, job_id: str) -> str:
 
 def run_inline(recording_id: str, job_id: str) -> str:
     """Synchronous execution with the same retry semantics (tests / no-Redis environments)."""
-    while True:
+    for _ in range(10):  # bounded: max_attempts is 3
         try:
             return process_recording(recording_id, job_id)
         except Exception:
@@ -280,3 +293,4 @@ def run_inline(recording_id: str, job_id: str) -> str:
                     return "failed"
             finally:
                 db.close()
+    return "failed"

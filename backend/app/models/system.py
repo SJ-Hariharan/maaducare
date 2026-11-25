@@ -63,12 +63,14 @@ class AuditEvent(Base):
     __tablename__ = "audit_events"
     seq: Mapped[int] = mapped_column(sa.BigInteger().with_variant(sa.Integer, "sqlite"), primary_key=True, autoincrement=True)
     occurred_at: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True), default=utcnow, index=True)
-    actor_id: Mapped[uuid.UUID | None] = mapped_column(sa.ForeignKey("users.id", ondelete="SET NULL"))
+    # No foreign keys on purpose: they are part of the hashed content, and an ON DELETE SET NULL would
+    # silently rewrite history and break chain verification.
+    actor_id: Mapped[uuid.UUID | None] = mapped_column(sa.Uuid)
     actor_role: Mapped[str | None] = mapped_column(sa.String(20))
     action: Mapped[str] = mapped_column(sa.String(60), index=True)
     entity_type: Mapped[str] = mapped_column(sa.String(40))
     entity_id: Mapped[str | None] = mapped_column(sa.String(40), index=True)
-    farm_id: Mapped[uuid.UUID | None] = mapped_column(sa.ForeignKey("farms.id", ondelete="SET NULL"), index=True)
+    farm_id: Mapped[uuid.UUID | None] = mapped_column(sa.Uuid, index=True)
     details: Mapped[dict] = mapped_column(sa.JSON, default=dict)
     prev_hash: Mapped[str] = mapped_column(sa.String(64))
     hash: Mapped[str] = mapped_column(sa.String(64), unique=True)

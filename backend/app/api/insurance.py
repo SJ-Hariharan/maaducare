@@ -45,6 +45,36 @@ from app.services import evidence_checks, events
 
 router = APIRouter(tags=["insurance"])
 
+REF_KEYS = ("other_asset_id", "other_animal_id", "other_farm_id", "other_case_id", "other_case_reference")
+
+
+def flag_out(db: Session, user: User, f: EvidenceFlag) -> FlagOut:
+    """Hide identifiers of records on farms the caller cannot see (e.g. another farmer's animal).
+    The reviewer still learns THAT a match exists; a platform admin can follow it up."""
+    out = FlagOut.model_validate(f)
+    d = dict(f.details or {})
+    farm_ids = set()
+    if d.get("other_farm_id"):
+        farm_ids.add(d["other_farm_id"])
+    if d.get("other_asset_id"):
+        a = db.get(MediaAsset, uuid.UUID(d["other_asset_id"]))
+        if a:
+            farm_ids.add(str(a.farm_id))
+    if d.get("other_case_id"):
+        c = db.get(InsuranceCase, uuid.UUID(d["other_case_id"]))
+        if c:
+            farm_ids.add(str(c.farm_id))
+    scope = "write" if user.role == Role.farmer else "insurance"
+    visible = all(can_access_farm(db, user, db.get(Farm, uuid.UUID(fid)), scope) for fid in farm_ids if db.get(Farm, uuid.UUID(fid)))
+    if not visible:
+        for k in REF_KEYS:
+            d.pop(k, None)
+        d["other_record"] = "outside_your_access"
+        out.explanation = out.explanation.split(" in case ")[0].rstrip(".") + "." if "in case" in out.explanation else out.explanation
+    out.details = d
+    return out
+
+
 
 def _case_scope(user: User) -> str:
     return "write" if user.role == Role.farmer else "insurance"
@@ -136,7 +166,7 @@ def case_detail(case_id: uuid.UUID, user: User = Depends(get_current_user), db: 
         policy=PolicyOut.model_validate(db.get(InsurancePolicy, case.policy_id)) if case.policy_id else None,
         evidence=[EvidenceItemOut(id=e.id, role=e.role.value, note=e.note, added_at=e.added_at,
                                   media=media_out(db.get(MediaAsset, e.media_asset_id), user)) for e in case.evidence],
-        flags=[FlagOut.model_validate(f) for f in flags],
+        flags=[flag_out(db, user, f) for f in flags],
         actions=_actions_out(db, case),
         checklist=evidence_checks.case_checklist(db, case),
         registration_media=[media_out(m, user) for m in reg_media],
@@ -152,8 +182,11 @@ def attach_evidence(case_id: uuid.UUID, body: EvidenceAttachIn, user: User = Dep
         raise HTTPException(403, "only_farmer_adds_evidence")
     case = _get_case(db, user, case_id)
     asset = db.get(MediaAsset, body.media_asset_id)
-    if asset is None or asset.farm_id != case.farm_id or asset.upload_status != UploadStatus.stored:
+    if (asset is None or asset.farm_id != case.farm_id or asset.animal_id != case.animal_id
+            or asset.upload_status != UploadStatus.stored or asset.deleted_at is not None):
         raise HTTPException(422, "media_not_available")
+    if case.status in (CaseStatus.verified, CaseStatus.not_verified, CaseStatus.closed):
+        raise HTTPException(409, "case_already_decided")
     if db.execute(sa.select(EvidenceItem.id).where(EvidenceItem.case_id == case.id,
                                                    EvidenceItem.media_asset_id == asset.id)).first():
         raise HTTPException(409, "already_attached")
@@ -177,8 +210,9 @@ def review_action(case_id: uuid.UUID, body: ReviewActionIn, user: User = Depends
     if user.role not in (Role.insurer, Role.platform_admin):
         raise HTTPException(403, "only_reviewer")
     case = _get_case(db, user, case_id)
-    if case.status in (CaseStatus.closed,) and body.kind != "comment":
-        raise HTTPException(409, "case_closed")
+    decided = (CaseStatus.verified, CaseStatus.not_verified, CaseStatus.closed)
+    if body.kind in ("request_evidence", "decision") and case.status in decided:
+        raise HTTPException(409, "case_already_decided_reopen_first")
     kind = ReviewActionKind(body.kind)
     act = ReviewAction(case_id=case.id, actor_id=user.id, kind=kind, note=body.note)
     farmer_note = None
@@ -198,8 +232,12 @@ def review_action(case_id: uuid.UUID, body: ReviewActionIn, user: User = Depends
         case.assigned_reviewer_id = user.id
         farmer_note = "notif.case_decision"
     elif kind == ReviewActionKind.status_change:
-        if body.status not in (CaseStatus.under_review, CaseStatus.closed, CaseStatus.open):
+        if body.status not in (CaseStatus.under_review, CaseStatus.closed):
             raise HTTPException(422, "use_decision_for_outcomes")
+        if not body.note:
+            raise HTTPException(422, "status_change_requires_reason")
+        if body.status == CaseStatus.under_review and case.status in decided:
+            case.decision, case.decided_at = None, None  # reopened: previous decision stays in review history
         case.status = body.status
     db.add(act)
     db.flush()
@@ -220,13 +258,13 @@ def review_action(case_id: uuid.UUID, body: ReviewActionIn, user: User = Depends
 
 
 @router.get("/evidence-flags", response_model=list[FlagOut])
-def list_flags(status: FlagStatus | None = FlagStatus.open, limit: int = Query(100, le=500),
+def list_flags(status: FlagStatus | None = FlagStatus.open, limit: int = Query(100, ge=1, le=500),
                user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     scope = "write" if user.role == Role.farmer else "insurance"
     q = sa.select(EvidenceFlag).where(EvidenceFlag.farm_id.in_(accessible_farm_ids_query(user, scope)))
     if status:
         q = q.where(EvidenceFlag.status == status)
-    return db.execute(q.order_by(EvidenceFlag.created_at.desc()).limit(limit)).scalars().all()
+    return [flag_out(db, user, f) for f in db.execute(q.order_by(EvidenceFlag.created_at.desc()).limit(limit)).scalars()]
 
 
 @router.patch("/evidence-flags/{flag_id}", response_model=FlagOut)
@@ -242,7 +280,7 @@ def resolve_flag(flag_id: uuid.UUID, body: FlagPatch, user: User = Depends(get_c
     audit.record(db, action="flag.resolve", entity_type="evidence_flag", entity_id=f.id, actor=user,
                  farm_id=f.farm_id, details={"status": body.status.value, "note": body.note})
     db.commit()
-    return f
+    return flag_out(db, user, f)
 
 
 @router.get("/insurance/cases/{case_id}/report", response_class=HTMLResponse)

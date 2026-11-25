@@ -14,7 +14,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="MC_", env_file=".env", extra="ignore")
 
-    env: str = "development"  # development | test | production
+    env: str = "production"  # development | test | production (fail closed: no dev key unless set)
     secret_key: str = Field(default="", description="HMAC key for JWTs and signed media URLs")
     access_token_minutes: int = 60 * 12
     media_url_seconds: int = 600

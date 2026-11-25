@@ -38,7 +38,13 @@ def fresh_db():
     get_settings.cache_clear()
     reset_engine()
     eng = get_engine()
-    Base.metadata.drop_all(eng)
+    if eng.dialect.name == "postgresql":
+        import sqlalchemy as sa
+
+        with eng.begin() as c:  # also removes objects from older schema versions
+            c.execute(sa.text("DROP SCHEMA public CASCADE; CREATE SCHEMA public"))
+    else:
+        Base.metadata.drop_all(eng)
     Base.metadata.create_all(eng)
     yield
     reset_engine()

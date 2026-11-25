@@ -1,0 +1,121 @@
+// Mirrors backend/app/schemas/common.py — keep in sync (docs/API.md is the contract).
+export type Role = 'farmer' | 'vet' | 'insurer' | 'coop_admin' | 'platform_admin'
+export type Species = 'cattle' | 'buffalo'
+export type RecordingPurpose = 'mobility' | 'identity' | 'health' | 'insurance'
+export type RecordingStatus =
+  | 'PENDING' | 'UPLOADING' | 'QUEUED' | 'PROCESSING' | 'COMPLETED' | 'FAILED' | 'RETRYABLE' | 'INCONCLUSIVE'
+export type TriageLevel = 'monitor' | 'contact_vet' | 'urgent'
+export type RiskLevel = 'low' | 'elevated' | 'high' | 'severe'
+export type EvidenceRole =
+  | 'registration_photo' | 'ear_tag_photo' | 'muzzle_photo' | 'coat_photo' | 'incident_photo' | 'video' | 'other'
+
+export interface Org { id: string; name: string; kind: string }
+export interface User {
+  id: string; phone: string; full_name: string; role: Role; preferred_language: 'ta' | 'en'
+  organisation: Org | null; is_demo: boolean
+}
+export interface Farm {
+  id: string; name: string; village: string | null; district: string | null; state: string | null
+  latitude: number | null; longitude: number | null; owner_id: string; is_demo: boolean; animal_count: number
+}
+export interface Identifier {
+  id: string; kind: 'pashu_aadhaar' | 'ear_tag' | 'insurance_tag' | 'other'; value: string
+  source: string; verification_status: 'unverified' | 'verified' | 'disputed'; created_at: string; verified_at: string | null
+}
+export interface Animal {
+  id: string; farm_id: string; local_id: string; name: string | null; species: Species; breed: string | null
+  sex: 'female' | 'male'; approx_birth_year: number | null; registration_date: string
+  status: 'active' | 'sold' | 'deceased' | 'transferred'; notes: string | null; is_demo: boolean
+  identifiers: Identifier[]; profile_photo_url: string | null; latest_triage_level: TriageLevel | null
+  open_flag_count: number
+}
+export interface Triage {
+  id: string; level: TriageLevel; engine_version: string
+  fired_rules: { id: string; level: TriageLevel; reason_key: string; inputs: Record<string, unknown> }[]
+  inputs_used: Record<string, unknown>; recommendations: string[]; limitations: string[]; created_at: string
+}
+export interface ObservationFields {
+  appetite?: string | null; milk_yield_change?: string | null; behaviour?: string | null; udder_swelling?: string | null
+  milk_appearance?: string | null; gait?: string | null; wounds?: string | null; discharge?: string | null
+  skin_coat?: string | null; breathing?: string | null; temperature_c?: number | null; notes?: string | null
+}
+export interface Observation extends ObservationFields {
+  id: string; animal_id: string; observed_at: string; recorded_by_id: string; created_at: string; triage: Triage | null
+}
+export interface Media {
+  id: string; kind: 'video' | 'image'; evidence_role: EvidenceRole | null; declared_mime: string
+  detected_mime: string | null; original_filename: string | null; declared_size: number; bytes_received: number
+  upload_status: 'pending' | 'uploading' | 'stored' | 'rejected'; rejection_reason: string | null
+  sha256: string | null; phash: string | null; duration_s: number | null; width: number | null; height: number | null
+  capture_source: string | null; client_captured_at: string | null; stored_at: string | null; created_at: string
+  url: string | null; preview_url: string | null; thumb_url: string | null; animal_id: string | null
+}
+export interface AnalysisResult {
+  id: string; media_asset_id: string | null; module: string; module_version: string
+  classification: 'operational' | 'experimental'; status: 'ok' | 'warning' | 'inconclusive' | 'not_run' | 'error'
+  summary: string; details: Record<string, any>; limitations: string[]; created_at: string
+}
+export interface Job {
+  id: string; status: string; attempts: number; max_attempts: number; last_error: string | null
+  enqueued_at: string | null; started_at: string | null; finished_at: string | null
+}
+export interface Recording {
+  id: string; animal_id: string; farm_id: string; purpose: RecordingPurpose; status: RecordingStatus
+  status_detail: string | null; consent_storage: boolean; consent_research: boolean
+  observation_id: string | null; insurance_case_id: string | null; client_ref: string | null
+  submitted_at: string | null; completed_at: string | null; created_at: string
+  media: Media[]; results: AnalysisResult[]; jobs: Job[]; animal_name: string | null; observation: Observation | null
+}
+export interface TimelineEvent {
+  id: string; event_type: string; ref_type: string; ref_id: string; summary: Record<string, any>; occurred_at: string
+}
+export interface Flag {
+  id: string; flag_type: string; severity: 'info' | 'warning' | 'high'; status: string; farm_id: string
+  animal_id: string | null; case_id: string | null; media_asset_id: string | null; explanation: string
+  details: Record<string, any>; resolution_note: string | null; resolved_at: string | null; created_at: string
+}
+export interface ReviewAction {
+  id: string; kind: string; decision: string | null; requested_roles: string[] | null; note: string | null
+  actor_id: string; actor_name: string | null; actor_role: string | null; created_at: string
+}
+export interface Policy {
+  id: string; insurer_name: string; policy_number: string; sum_insured_inr: number | null
+  start_date: string | null; end_date: string | null; tag_number: string | null
+}
+export interface Case {
+  id: string; reference: string; animal_id: string; farm_id: string
+  case_type: 'enrolment' | 'death_claim' | 'injury_claim' | 'other'
+  status: 'open' | 'evidence_requested' | 'under_review' | 'verified' | 'not_verified' | 'closed'
+  incident_date: string | null; description: string | null; decision: string | null; decided_at: string | null
+  created_at: string; updated_at: string; animal_label: string | null; farm_name: string | null; open_flags: number
+}
+export interface CaseDetail extends Case {
+  animal: Animal; policy: Policy | null
+  evidence: { id: string; role: string; note: string | null; added_at: string; media: Media }[]
+  flags: Flag[]; actions: ReviewAction[]
+  checklist: { required_roles: string[]; missing_roles: string[]; consistency_notes: string[] }
+  registration_media: Media[]; timeline: TimelineEvent[]
+}
+export interface Alert {
+  id: string; species_group: string; current_thi: number; current_level: RiskLevel; peak_thi: number
+  peak_level: RiskLevel; peak_time: string | null; threshold_set: string; reasons: any[]; actions: string[]; created_at: string
+}
+export interface Environment {
+  farm_id: string
+  weather: {
+    id: string; provider: string; is_demo: boolean; latitude: number; longitude: number; observed_at: string
+    fetched_at: string; temperature_c: number; relative_humidity: number; attribution: string
+  } | null
+  alerts: Alert[]; forecast_thi: { time: string; temperature_c: number; relative_humidity: number; thi: number }[]
+  data_age_minutes: number | null
+  thresholds: Record<string, { id: string; elevated: number; high: number; severe: number; source: string; note: string }>
+  disclaimer_keys: string[]; error: string | null
+}
+export interface Notification {
+  id: string; kind: string; title: string; params: Record<string, any>; link: string | null; read_at: string | null; created_at: string
+}
+export interface Grant {
+  id: string; organisation: Org; can_view_profile: boolean; can_view_health: boolean; can_view_media: boolean
+  can_review_insurance: boolean; granted_at: string; revoked_at: string | null
+}
+export const ACTIVE_STATES: RecordingStatus[] = ['PENDING', 'UPLOADING', 'QUEUED', 'PROCESSING', 'RETRYABLE']

@@ -178,6 +178,14 @@ class AnimalPatch(BaseModel):
     name: str | None = Field(default=None, max_length=80)
     breed: str | None = Field(default=None, max_length=80)
     sex: Sex | None = None
+
+    @field_validator("sex")
+    @classmethod
+    def _sex_not_null(cls, v):
+        if v is None:
+            raise ValueError("sex cannot be cleared")
+        return v
+
     approx_birth_year: int | None = Field(default=None, ge=1990, le=2100)
     notes: str | None = Field(default=None, max_length=2000)
     profile_media_id: uuid.UUID | None = None

@@ -174,7 +174,8 @@ def check_case_reuse(db: Session, item: EvidenceItem) -> list[dict]:
     near_ids = []
     if asset.phash:
         for cid, ph in db.execute(sa.select(MediaAsset.id, MediaAsset.phash).where(
-                MediaAsset.phash.is_not(None), MediaAsset.id.not_in(same_file_ids))).all():
+                MediaAsset.phash.is_not(None), MediaAsset.id.not_in(same_file_ids),
+                MediaAsset.deleted_at.is_(None), MediaAsset.upload_status == UploadStatus.stored)).all():
             if mediasvc.hamming(asset.phash, ph) <= get_settings().phash_near_duplicate_distance:
                 near_ids.append(cid)
     usage = _cases_using(db, same_file_ids + near_ids)

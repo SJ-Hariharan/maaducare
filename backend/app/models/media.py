@@ -21,6 +21,7 @@ from app.models.enums import (
 
 class RecordingSession(IdMixin, TimestampMixin, Base):
     __tablename__ = "recording_sessions"
+    __table_args__ = (sa.UniqueConstraint("created_by_id", "client_ref", name="uq_recording_client_ref"),)
     animal_id: Mapped[uuid.UUID] = mapped_column(sa.ForeignKey("animals.id", ondelete="RESTRICT"), index=True)
     farm_id: Mapped[uuid.UUID] = mapped_column(sa.ForeignKey("farms.id", ondelete="RESTRICT"), index=True)
     created_by_id: Mapped[uuid.UUID] = mapped_column(sa.ForeignKey("users.id"))
@@ -107,6 +108,8 @@ class AnalysisResult(IdMixin, Base):
         sa.ForeignKey("recording_sessions.id", ondelete="CASCADE"), index=True
     )
     media_asset_id: Mapped[uuid.UUID | None] = mapped_column(sa.ForeignKey("media_assets.id", ondelete="CASCADE"))
+    processing_job_id: Mapped[uuid.UUID | None] = mapped_column(
+        sa.ForeignKey("processing_jobs.id", ondelete="SET NULL"), index=True)  # results of re-runs are kept per job
     module: Mapped[str] = mapped_column(sa.String(40))  # media_quality | animal_presence | evidence_integrity | triage | gait
     module_version: Mapped[str] = mapped_column(sa.String(20))
     classification: Mapped[str] = mapped_column(sa.String(20), default="operational")  # operational | experimental

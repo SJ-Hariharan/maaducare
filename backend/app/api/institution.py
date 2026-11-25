@@ -22,6 +22,7 @@ from app.models import (
     RecordingSession,
     TriageAssessment,
     User,
+    WeatherObservation,
 )
 from app.models.enums import CaseStatus, FlagStatus, JobStatus, RiskLevel, Role, TriageLevel
 from app.schemas.common import JobOut
@@ -59,13 +60,15 @@ def overview(user: User = Depends(require_roles(*INSTITUTIONAL)), db: Session = 
             for t, a, f in rows]
         env_farms = accessible_farm_ids_query(user, "environment")
         alerts = db.execute(
-            sa.select(EnvironmentalAlert, Farm).join(Farm, Farm.id == EnvironmentalAlert.farm_id)
+            sa.select(EnvironmentalAlert, Farm, WeatherObservation.is_demo).join(Farm, Farm.id == EnvironmentalAlert.farm_id)
+            .join(WeatherObservation, WeatherObservation.id == EnvironmentalAlert.weather_observation_id)
             .where(EnvironmentalAlert.farm_id.in_(env_farms), EnvironmentalAlert.created_at >= since,
                    EnvironmentalAlert.peak_level.in_([RiskLevel.high, RiskLevel.severe]))
             .order_by(EnvironmentalAlert.created_at.desc()).limit(30)).all()
         out["heat_alerts"] = [
             {"farm_id": str(f.id), "farm_name": f.name, "species_group": a.species_group, "peak_thi": a.peak_thi,
-             "peak_level": a.peak_level.value, "created_at": a.created_at.isoformat()} for a, f in alerts]
+             "peak_level": a.peak_level.value, "created_at": a.created_at.isoformat(), "is_demo": demo}
+            for a, f, demo in alerts]
     if user.role in (Role.insurer, Role.platform_admin):
         out["sections"].append("insurance")
         ins_farms = accessible_farm_ids_query(user, "insurance")
@@ -120,14 +123,17 @@ def requeue_job(job_id: uuid.UUID, user: User = Depends(require_roles(Role.platf
 
 
 @router.get("/admin/audit")
-def audit_log(farm_id: uuid.UUID | None = None, limit: int = Query(100, le=500),
+def audit_log(farm_id: uuid.UUID | None = None, limit: int = Query(100, ge=1, le=500),
               user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     """Platform admin sees everything; co-op admins see events for farms they can access."""
     if user.role not in (Role.platform_admin, Role.coop_admin):
         raise HTTPException(403, "forbidden_role")
     q = sa.select(AuditEvent)
     if user.role == Role.coop_admin:
-        q = q.where(AuditEvent.farm_id.in_(accessible_farm_ids_query(user, "profile")))
+        # Co-op admins see farm/animal/health activity, not insurance reviews or media access.
+        q = q.where(AuditEvent.farm_id.in_(accessible_farm_ids_query(user, "profile")),
+                    ~AuditEvent.action.startswith("case."), ~AuditEvent.action.startswith("flag."),
+                    ~AuditEvent.action.startswith("media."))
     if farm_id:
         q = q.where(AuditEvent.farm_id == farm_id)
     rows = db.execute(q.order_by(AuditEvent.seq.desc()).limit(limit)).scalars().all()

@@ -42,7 +42,7 @@ class InsuranceCase(IdMixin, TimestampMixin, Base):
 class EvidenceItem(IdMixin, Base):
     __tablename__ = "evidence_items"
     __table_args__ = (sa.UniqueConstraint("case_id", "media_asset_id"),)
-    case_id: Mapped[uuid.UUID] = mapped_column(sa.ForeignKey("insurance_cases.id", ondelete="CASCADE"), index=True)
+    case_id: Mapped[uuid.UUID] = mapped_column(sa.ForeignKey("insurance_cases.id", ondelete="RESTRICT"), index=True)
     media_asset_id: Mapped[uuid.UUID] = mapped_column(sa.ForeignKey("media_assets.id", ondelete="RESTRICT"), index=True)
     role: Mapped[EvidenceRole] = mapped_column(enum_col(EvidenceRole, "evidence_role"))
     added_by_id: Mapped[uuid.UUID] = mapped_column(sa.ForeignKey("users.id"))
@@ -77,7 +77,7 @@ class ReviewAction(IdMixin, Base):
     """Append-only reviewer activity on a case (comments, evidence requests, decisions)."""
 
     __tablename__ = "review_actions"
-    case_id: Mapped[uuid.UUID] = mapped_column(sa.ForeignKey("insurance_cases.id", ondelete="CASCADE"), index=True)
+    case_id: Mapped[uuid.UUID] = mapped_column(sa.ForeignKey("insurance_cases.id", ondelete="RESTRICT"), index=True)
     actor_id: Mapped[uuid.UUID] = mapped_column(sa.ForeignKey("users.id"))
     kind: Mapped[ReviewActionKind] = mapped_column(enum_col(ReviewActionKind, "review_action_kind"))
     decision: Mapped[Decision | None] = mapped_column(enum_col(Decision, "review_decision"))

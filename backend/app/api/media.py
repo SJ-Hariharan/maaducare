@@ -31,7 +31,7 @@ def media_content(asset_id: uuid.UUID, u: uuid.UUID, exp: int, v: str, sig: str,
     if asset is None or asset.deleted_at is not None or user is None or not user.is_active:
         raise HTTPException(404, "media_not_found")
     # Re-check authorisation: a revoked grant invalidates links immediately.
-    if not can_access_farm(db, user, db.get(Farm, asset.farm_id), "media") and asset.uploaded_by_id != user.id:
+    if not can_access_farm(db, user, db.get(Farm, asset.farm_id), "media"):
         raise HTTPException(404, "media_not_found")
     storage = get_storage()
     if VARIANTS[v] is None:
