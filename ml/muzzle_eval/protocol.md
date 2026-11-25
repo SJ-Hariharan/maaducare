@@ -63,3 +63,13 @@ max). Count files that fail to decode.
   size 1. For SIFT, time feature extraction per image and time per pair match.
 - **Failure analysis:** the highest-scoring impostor pairs, the lowest-scoring genuine pairs,
   and the decode failures.
+
+## Deviations recorded during the run (no metric had been computed yet)
+- The zip is **not extracted**. Images are decoded straight from the MD5-verified zip
+  (`common.read_bytes`), because the machine did not have enough free disk for an extracted
+  copy. The pixels are identical.
+- Filenames show 4,875 `DSCF####.jpg` images (the EXIF that survives on sampled files says
+  FUJIFILM X-M1) and 48 `DJI_####.jpg` images. Most files have had their EXIF stripped.
+- Frame numbers within an animal folder are often consecutive (burst or session frames). Many
+  genuine pairs are therefore near-duplicate captures from one session, which makes
+  verification easier than re-identification across sessions.

@@ -38,7 +38,7 @@ result; insurer case review with flag acknowledgement + evidence request; live O
 Bugs found by these runs and fixed: see docs/TEST_PLAN.md.
 
 ### Unresolved / next
-- ML muzzle evaluation: running in a background agent at time of writing — results go to `ml/RESULTS.md` and docs/AI_EVALUATION.md.
+- ML: muzzle verification evaluated offline (docs/AI_EVALUATION.md): ResNet-50 frozen ROC-AUC 0.977 / EER 7.7 % vs SIFT 0.928 / 15.2 % on 80 held-out animals; probable label noise found in the source data; not integrated into the app. MobileNetV3 not run.
 - Not tested: real cattle video, real phones (Android low-end, iOS Safari camera), 2G/3G on device, Docker Compose run.
 - Veterinary review of triage rules; native-speaker review of Tamil; legal DPDP review.
 - Production items in docs/DEPLOYMENT.md (S3 storage, TLS, Redis-backed rate limit, sandboxed ffprobe, backups).

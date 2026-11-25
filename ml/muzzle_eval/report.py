@@ -23,8 +23,9 @@ export TORCH_HOME=../runs/torch_home  # set by common.py; weights fetched with c
 ../.venv/bin/python inventory.py
 ../.venv/bin/python split.py
 ../.venv/bin/python embed_eval.py --backbone resnet50
-../.venv/bin/python embed_eval.py --backbone mobilenet_v3_large
+# ../.venv/bin/python embed_eval.py --backbone mobilenet_v3_large  # started, STOPPED (see Hardware)
 ../.venv/bin/python sift_baseline.py
+../.venv/bin/python dup_check.py
 ../.venv/bin/python report.py"""
 
 
@@ -63,8 +64,10 @@ def main() -> None:
          "Beef Cattle Muzzle/Noseprint database for individual identification, by Xiong Y., Li G. "
          "and Erickson G. (2022). Zenodo record 6324361, doi:10.5281/zenodo.6324361, "
          "**CC BY 4.0**. US Midwest feedyard yearlings (Angus, Angus x Hereford, Continental x "
-         "British), photographed with a 26 MP mirrorless camera and a 70–300 mm lens. The images "
-         "are pre-cropped to the muzzle.", "",
+         "British), photographed (per the record) with a 26 MP mirrorless camera and a 70–300 mm "
+         "lens. The images are pre-cropped to the muzzle. Filenames: 4875 `DSCF####` (EXIF on sampled files: "
+         "FUJIFILM X-M1; most EXIF is stripped) and 48 `DJI_####`. The zip was read in place "
+         "(MD5 verified), not extracted.", "",
          "| item | value |", "|---|---|",
          f"| animals (folders) | {inv['n_animals']} |",
          f"| image files | {inv['n_image_files']} |",
@@ -165,9 +168,43 @@ def main() -> None:
             L.append(f"- images with < 2 SIFT descriptors: {r['n_images_no_descriptors']}")
         L.append("")
 
+    if (RESULTS_DIR / "dup_check.json").exists():
+        d = load_json("dup_check.json")
+        L += ["## Data-quality findings (`dup_check.py`)",
+              f"- Byte-identical image groups: {d['n_identical_byte_groups']}.",
+              f"- Camera frame names (e.g. `DSCF6858.jpg`) that appear under more than one animal: "
+              f"{d['n_source_frame_names_shared_by_>1_animal']}, involving "
+              f"{d['n_animals_involved_in_shared_frame_names']} animals. "
+              f"{d['n_shared_frame_names_crossing_dev_test']} of these names span dev and test.",
+              "- Visual check of the highest-scoring ResNet-50 test impostor pair (the same two "
+              "animals also hold places 3 and 4): "
+              "`cattle_4451_DSCF6858` and `cattle_4454_DSCF6858` show the **same muzzle from the "
+              "same photograph**, cropped at different resolutions (498x345 vs 188x134). This "
+              "looks like a duplicate identity or label error in the source dataset. A second "
+              "shared frame that was inspected (`cattle_6282` vs `cattle_6283`, `DSCF6805`) shows "
+              "two visibly different animals photographed in one frame. So a shared frame name is "
+              "not always an error, and the shared names were **not** removed. The error rate "
+              "among the 485 shared names was not measured. Any such label errors count as "
+              "impostor pairs with high scores, so they push test FPR/EER *up*. Where they cross "
+              "the split, they also weaken the open-set separation.",
+              "- Frame numbers inside an animal folder are mostly consecutive (burst or same-session "
+              "frames). This is why leave-one-out rank-1 (each query can match a near-duplicate "
+              "neighbouring frame) is much higher than gallery-1 rank-1. Gallery-1 is the more "
+              "honest identification figure, but it is still single-session.",
+              "- Platt calibration: overall ECE is small only because >98% of test pairs are "
+              "easy impostors in the lowest bin. In the middle bins the calibrated probability "
+              "*underestimates* the observed genuine rate (see the reliability table). It should "
+              "not be read as a trustworthy probability.", ""]
+
     L += ["## Hardware and runtime", f"- {hw()}",
           "- PyTorch MPS was not available in this run, so all CNN timings are CPU timings. "
-          "The torch thread count is listed in each timing record.", "",
+          "The torch thread count is listed in each timing record.",
+          "- Batch embedding throughput was much lower than the single-image timing suggests. "
+          "ResNet-50 took dev_embed_wallclock_s / test_embed_wallclock_s (above) for 3438 / 1485 "
+          "images. The machine had other load and almost no free disk; the cause was not isolated.",
+          "- **MobileNetV3-Large was not evaluated.** The run was started, but after about 9 "
+          "minutes it had embedded only 672 of 3438 dev images, so it was stopped to stay within "
+          "the time budget. No MobileNetV3 numbers exist.", "",
           "## Exact commands run", "```bash", COMMANDS, "```", "",
           "## What this does NOT show",
           "- **Not validated on Indian breeds.** The data is US *Bos taurus* beef cattle. No zebu "
@@ -177,6 +214,8 @@ def main() -> None:
           "with a telephoto lens and were manually cleaned and cropped to the muzzle. There was no "
           "automatic muzzle detection, no blur or glare robustness test and no liveness or "
           "anti-spoofing test.",
+          "- **Not cleaned for label noise.** See Data-quality findings. At least one apparent "
+          "duplicate identity was seen and left in.",
           "- **Single capture campaign.** Images of an animal come from one March–July 2021 "
           "period, so near-duplicate frames from the same session may make the genuine pairs "
           "easier than re-identification months later. Ageing was not tested.",

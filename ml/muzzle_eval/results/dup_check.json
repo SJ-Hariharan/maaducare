@@ -1,0 +1,56 @@
+{
+  "n_identical_byte_groups": 0,
+  "n_identical_groups_spanning_animals": 0,
+  "identical_groups_spanning_animals": [],
+  "n_source_frame_names_shared_by_>1_animal": 485,
+  "n_animals_involved_in_shared_frame_names": 70,
+  "n_shared_frame_names_crossing_dev_test": 303,
+  "examples": {
+    "DSCF6804.jpg": [
+      "BeefCattle_Muzzle_Individualized/cattle_1900",
+      "BeefCattle_Muzzle_Individualized/cattle_6282",
+      "BeefCattle_Muzzle_Individualized/cattle_6283"
+    ],
+    "DSCF6805.jpg": [
+      "BeefCattle_Muzzle_Individualized/cattle_1900",
+      "BeefCattle_Muzzle_Individualized/cattle_6282",
+      "BeefCattle_Muzzle_Individualized/cattle_6283"
+    ],
+    "DSCF6807.jpg": [
+      "BeefCattle_Muzzle_Individualized/cattle_1900",
+      "BeefCattle_Muzzle_Individualized/cattle_6282"
+    ],
+    "DSCF6808.jpg": [
+      "BeefCattle_Muzzle_Individualized/cattle_1900",
+      "BeefCattle_Muzzle_Individualized/cattle_6282"
+    ],
+    "DSCF6809.jpg": [
+      "BeefCattle_Muzzle_Individualized/cattle_1900",
+      "BeefCattle_Muzzle_Individualized/cattle_6282",
+      "BeefCattle_Muzzle_Individualized/cattle_6283"
+    ],
+    "DSCF6810.jpg": [
+      "BeefCattle_Muzzle_Individualized/cattle_1900",
+      "BeefCattle_Muzzle_Individualized/cattle_6282",
+      "BeefCattle_Muzzle_Individualized/cattle_6283"
+    ],
+    "DSCF6811.jpg": [
+      "BeefCattle_Muzzle_Individualized/cattle_1900",
+      "BeefCattle_Muzzle_Individualized/cattle_6282",
+      "BeefCattle_Muzzle_Individualized/cattle_6283"
+    ],
+    "DSCF8470.jpg": [
+      "BeefCattle_Muzzle_Individualized/cattle_2000",
+      "BeefCattle_Muzzle_Individualized/cattle_2100"
+    ],
+    "DSCF8471.jpg": [
+      "BeefCattle_Muzzle_Individualized/cattle_2000",
+      "BeefCattle_Muzzle_Individualized/cattle_2100"
+    ],
+    "DSCF8472.jpg": [
+      "BeefCattle_Muzzle_Individualized/cattle_2000",
+      "BeefCattle_Muzzle_Individualized/cattle_2100"
+    ]
+  },
+  "note": "Camera frame counters wrap and repeat across days, so a shared frame name does not prove the same photo; byte-identical groups are exact duplicates."
+}

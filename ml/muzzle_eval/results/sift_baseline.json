@@ -1,0 +1,115 @@
+{
+  "method": "OpenCV 5.1.0 SIFT(nfeatures=1500) on grayscale, longest side resized to 512px; BFMatcher L2 knn k=2; Lowe ratio 0.75; score = number of good matches",
+  "seed": 42,
+  "dev_pair_sampling": {
+    "n_genuine_sampled": 1500,
+    "n_genuine_available": 38364,
+    "n_impostor_sampled": 1500,
+    "impostor_sampling": "uniform random animal pair, random image of each, no duplicates"
+  },
+  "test_pair_sampling": {
+    "n_genuine_sampled": 2000,
+    "n_genuine_available": 18186,
+    "n_impostor_sampled": 2000,
+    "impostor_sampling": "uniform random animal pair, random image of each, no duplicates"
+  },
+  "verification": {
+    "dev": {
+      "roc_auc": 0.9375435555555556,
+      "eer": 0.148,
+      "n_genuine": 1500,
+      "n_impostor": 1500
+    },
+    "test": {
+      "roc_auc": 0.9280627499999998,
+      "eer": 0.15225
+    },
+    "test_at_dev_eer_threshold": {
+      "threshold": 9.0,
+      "TPR": 0.8405,
+      "FPR": 0.145,
+      "n_genuine": 2000,
+      "n_impostor": 2000
+    },
+    "test_at_dev_fpr1pct_threshold": {
+      "threshold": 28.000000000000004,
+      "TPR": 0.6395,
+      "FPR": 0.0075,
+      "n_genuine": 2000,
+      "n_impostor": 2000
+    }
+  },
+  "identification_gallery1": {
+    "n_queries": 300,
+    "n_gallery": 80,
+    "rank1": 0.8166666666666667,
+    "rank5": 0.8966666666666666,
+    "mAP": 0.8532879732655637,
+    "protocol": "gallery = first image per test animal; 300 queries sampled (seed 42) from 1405 non-gallery test images; mAP = mean reciprocal rank",
+    "frac_queries_with_tied_top_score": 0.04
+  },
+  "worst_impostors": [
+    {
+      "a": "BeefCattle_Muzzle_Individualized/cattle_4733/cattle_4733_DSCF8119.jpg",
+      "b": "BeefCattle_Muzzle_Individualized/cattle_6313/cattle_6313_DSCF8786.jpg",
+      "score": 60.0
+    },
+    {
+      "a": "BeefCattle_Muzzle_Individualized/cattle_5112/cattle_5112_DSCF7577.jpg",
+      "b": "BeefCattle_Muzzle_Individualized/cattle_9634/cattle_9634_DSCF8611.jpg",
+      "score": 38.0
+    },
+    {
+      "a": "BeefCattle_Muzzle_Individualized/cattle_5112/cattle_5112_DSCF7584.jpg",
+      "b": "BeefCattle_Muzzle_Individualized/cattle_5208/cattle_5208_DSCF8794.jpg",
+      "score": 36.0
+    },
+    {
+      "a": "BeefCattle_Muzzle_Individualized/cattle_3832/cattle_3832_DSCF8722.jpg",
+      "b": "BeefCattle_Muzzle_Individualized/cattle_6313/cattle_6313_DSCF8756.jpg",
+      "score": 36.0
+    },
+    {
+      "a": "BeefCattle_Muzzle_Individualized/cattle_5836/cattle_5836_DSCF0686.jpg",
+      "b": "BeefCattle_Muzzle_Individualized/cattle_5816/cattle_5816_DSCF7737.jpg",
+      "score": 36.0
+    }
+  ],
+  "worst_genuines": [
+    {
+      "a": "BeefCattle_Muzzle_Individualized/cattle_5132/cattle_5132_DSCF7750.jpg",
+      "b": "BeefCattle_Muzzle_Individualized/cattle_5132/cattle_5132_DSCF8069.jpg",
+      "score": 0.0
+    },
+    {
+      "a": "BeefCattle_Muzzle_Individualized/cattle_5132/cattle_5132_DSCF7744.jpg",
+      "b": "BeefCattle_Muzzle_Individualized/cattle_5132/cattle_5132_DSCF8067.jpg",
+      "score": 0.0
+    },
+    {
+      "a": "BeefCattle_Muzzle_Individualized/cattle_5654/cattle_5654_DSCF9359.jpg",
+      "b": "BeefCattle_Muzzle_Individualized/cattle_5654/cattle_5654_DSCF9414.jpg",
+      "score": 0.0
+    },
+    {
+      "a": "BeefCattle_Muzzle_Individualized/cattle_5215/cattle_5215_DSCF8251.jpg",
+      "b": "BeefCattle_Muzzle_Individualized/cattle_5215/cattle_5215_DSCF9136.jpg",
+      "score": 0.0
+    },
+    {
+      "a": "BeefCattle_Muzzle_Individualized/cattle_5132/cattle_5132_DSCF7756.jpg",
+      "b": "BeefCattle_Muzzle_Individualized/cattle_5132/cattle_5132_DSCF8070.jpg",
+      "score": 0.0
+    }
+  ],
+  "n_images_no_descriptors": 1,
+  "timing": {
+    "device": "cpu",
+    "opencv_threads": 8,
+    "n_feature_extractions": 4303,
+    "extract_ms_mean": 15.28071073994677,
+    "n_matches": 31000,
+    "match_ms_mean": 0.9592038048983429,
+    "total_wallclock_s": 95.7
+  }
+}
