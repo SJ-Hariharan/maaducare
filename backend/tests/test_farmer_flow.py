@@ -118,3 +118,37 @@ def test_health_export_and_bcs(client, make_farmer):
                        json={"score": 3.3, "assessed_on": "2026-11-20"}).status_code == 422
     html = client.get(f"/api/v1/animals/{a['id']}/export", headers=f["headers"])
     assert html.status_code == 200 and "not diagnoses" in html.text and "3.25" in html.text
+
+
+def test_mediarecorder_style_webm_without_duration_header(client, make_farmer, streamed_webm):
+    """Regression: Chrome MediaRecorder WebM has no duration; it must be measured from packets."""
+    import subprocess
+    hdr = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0",
+                          str(streamed_webm)], capture_output=True, text=True).stdout.strip()
+    assert hdr == "N/A"
+    f = make_farmer()
+    a = add_animal(client, f)
+    rec = new_recording(client, f, a["id"], "mobility")
+    _, done = upload_file(client, f["headers"], rec["id"], streamed_webm)
+    assert done.status_code == 200, done.text
+    assert 6 <= done.json()["duration_s"] <= 7
+    client.post(f"/api/v1/recordings/{rec['id']}/submit", headers=f["headers"])
+    out = client.get(f"/api/v1/recordings/{rec['id']}", headers=f["headers"]).json()
+    checks = {c["id"]: c for c in next(r for r in out["results"] if r["module"] == "recording_suitability")["details"]["checks"]}
+    assert checks["duration_ok"]["passed"] is True
+
+
+def test_duplicated_frame_video_still_shows_movement(client, make_farmer, tmp_path):
+    """Regression: content changing ~1x/s (VFR phones, throttled recorders) must not read as 'no movement'."""
+    import subprocess
+    p = tmp_path / "dup.mp4"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=1", "-t", "8",
+                    "-vf", "fps=15", "-c:v", "libx264", "-pix_fmt", "yuv420p", str(p)], check=True)
+    f = make_farmer()
+    a = add_animal(client, f)
+    rec = new_recording(client, f, a["id"], "mobility")
+    upload_file(client, f["headers"], rec["id"], p)
+    client.post(f"/api/v1/recordings/{rec['id']}/submit", headers=f["headers"])
+    out = client.get(f"/api/v1/recordings/{rec['id']}", headers=f["headers"]).json()
+    checks = {c["id"]: c for c in next(r for r in out["results"] if r["module"] == "recording_suitability")["details"]["checks"]}
+    assert checks["movement_present"]["passed"] is True, checks["movement_present"]

@@ -29,7 +29,7 @@ from app.services import evidence_checks, events
 from app.services import media as m
 
 log = logging.getLogger(__name__)
-SUITABILITY_VERSION = "suitability-1.0"
+SUITABILITY_VERSION = "suitability-1.1"
 
 
 class PermanentError(Exception):
@@ -100,6 +100,9 @@ def _process_asset(db, rec, asset) -> dict:
                    for q in qualities],
         "motion_scores": motion,
         "median_motion": sorted(motion)[len(motion) // 2] if motion else None,
+        # p75 rather than median: variable-frame-rate phones and throttled recorders duplicate frames,
+        # which makes half the consecutive differences zero even when the animal is walking.
+        "motion_p75": sorted(motion)[(3 * len(motion)) // 4] if motion else None,
         "duration_s": info.get("duration_s"),
         "width": info.get("width"),
         "height": info.get("height"),
@@ -125,9 +128,9 @@ def _suitability(rec, processed: list[dict]) -> tuple[ResultStatus, list[dict]]:
             checks.append({"id": "duration_ok", "passed": dur >= 5, "value": dur, "requirement": ">= 5 s"})
             checks.append({"id": "mostly_usable", "passed": d["usable_ratio"] >= 0.6, "value": d["usable_ratio"],
                            "requirement": ">= 0.6"})
-            med = d.get("median_motion")
-            checks.append({"id": "movement_present", "passed": med is not None and med >= m.MOTION_MIN, "value": med,
-                           "requirement": f">= {m.MOTION_MIN}"})
+            p75 = d.get("motion_p75")
+            checks.append({"id": "movement_present", "passed": p75 is not None and p75 >= m.MOTION_MIN, "value": p75,
+                           "requirement": f"p75 >= {m.MOTION_MIN}"})
     elif rec.purpose == RecordingPurpose.identity:
         sharp = [p for p in processed if p["details"]["usable_frames"] > 0]
         checks.append({"id": "sharp_identity_media", "passed": len(sharp) >= 1, "value": len(sharp), "requirement": ">= 1"})

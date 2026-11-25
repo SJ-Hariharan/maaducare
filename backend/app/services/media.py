@@ -112,7 +112,13 @@ def _duration_by_packets(path: Path, timeout: int) -> float | None:
              "-of", "csv=p=0", str(path)],
             capture_output=True, timeout=timeout, check=True, text=True,
         ).stdout
-        times = [float(x) for x in out.split() if x.strip() and x.strip() != "N/A"]
+        # csv output looks like "0.056000," — strip separators before parsing
+        times = []
+        for tok in out.replace(",", " ").split():
+            try:
+                times.append(float(tok))
+            except ValueError:
+                continue  # "N/A"
         return max(times) - min(times) if len(times) > 1 else None
     except (subprocess.SubprocessError, ValueError):
         return None

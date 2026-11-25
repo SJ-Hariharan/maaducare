@@ -1,0 +1,29 @@
+@import "tailwindcss";
+
+@theme {
+  --color-paper: #f6f4ee;
+  --color-ink: #1c2b20;
+  --color-muted: #5d6b60;
+  --color-line: #dcdccf;
+  --color-leaf-50: #eef5ec;
+  --color-leaf-100: #d7e8d3;
+  --color-leaf-600: #2f6b3a;
+  --color-leaf-700: #255630;
+  --color-leaf-800: #1b4024;
+  --color-turmeric-100: #fbefd2;
+  --color-turmeric-500: #d99a1e;
+  --color-turmeric-700: #8a5d0c;
+  --color-clay-100: #f7e0d6;
+  --color-clay-600: #b5542d;
+  --color-clay-700: #8f3f1f;
+  --color-sky-100: #e1eef6;
+  --color-sky-700: #285c7d;
+  --font-sans: "Noto Sans Tamil", "Noto Sans", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+
+html, body, #root { height: 100%; }
+body { background: var(--color-paper); color: var(--color-ink); font-family: var(--font-sans); -webkit-tap-highlight-color: transparent; }
+:lang(ta) body { line-height: 1.6; }
+input, select, textarea, button { font: inherit; }
+.safe-bottom { padding-bottom: max(env(safe-area-inset-bottom), 0.5rem); }
+:focus-visible { outline: 3px solid var(--color-turmeric-500); outline-offset: 2px; }

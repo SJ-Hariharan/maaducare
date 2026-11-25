@@ -128,6 +128,13 @@ def webm_video() -> Path:
 
 
 @pytest.fixture(scope="session")
+def streamed_webm() -> Path:
+    """Real Chrome MediaRecorder output (canvas animation recorded in the browser on 2026-11-25).
+    Such files carry no duration in the container header."""
+    return Path(__file__).parent / "fixtures" / "chrome_mediarecorder_canvas.webm"
+
+
+@pytest.fixture(scope="session")
 def dark_video() -> Path:
     p = FIXTURES / "dark.mp4"
     if not p.exists():

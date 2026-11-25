@@ -58,7 +58,7 @@ export const en = {
   'record.purpose.identity': 'Identity photos', 'record.purpose.identity.sub': 'Face/nose (muzzle), body side and ear tag',
   'record.purpose.health': 'Health problem', 'record.purpose.health.sub': 'Video/photo of the problem area + your observations',
   'record.purpose.insurance': 'Insurance evidence', 'record.purpose.insurance.sub': 'Photos/video asked for by the insurer',
-  'record.howto': 'How to record', 'record.guide.mobility.1': 'Hold the phone sideways at the animal\'s height, 4–6 steps away.',
+  'record.howto': 'How to record', 'record.guide.mobility.1': 'Hold the phone sideways (landscape) at the animal\'s height, about 4–6 metres away.',
   'record.guide.mobility.2': 'Whole animal visible — head to tail and all four feet.',
   'record.guide.mobility.3': 'Ask someone to walk the animal slowly in a straight line on flat ground.',
   'record.guide.mobility.4': 'Daylight, no strong shadow. Keep the phone still.',

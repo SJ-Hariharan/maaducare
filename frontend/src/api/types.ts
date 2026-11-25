@@ -119,3 +119,6 @@ export interface Grant {
   can_review_insurance: boolean; granted_at: string; revoked_at: string | null
 }
 export const ACTIVE_STATES: RecordingStatus[] = ['PENDING', 'UPLOADING', 'QUEUED', 'PROCESSING', 'RETRYABLE']
+export interface VetRecordInput {
+  visit_date: string; vet_name?: string | null; findings?: string | null; treatment?: string | null; follow_up_date?: string | null
+}

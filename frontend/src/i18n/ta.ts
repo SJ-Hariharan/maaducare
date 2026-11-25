@@ -60,7 +60,7 @@ export const ta: Partial<Record<MsgKey, string>> = {
   'record.purpose.identity': 'அடையாளப் படங்கள்', 'record.purpose.identity.sub': 'மூக்கு (முகவாய்), உடல் பக்கம், காது வில்லை',
   'record.purpose.health': 'உடல்நலப் பிரச்சினை', 'record.purpose.health.sub': 'பாதிக்கப்பட்ட இடத்தின் வீடியோ/படம் + நீங்கள் கவனித்தவை',
   'record.purpose.insurance': 'காப்பீட்டுச் சான்று', 'record.purpose.insurance.sub': 'காப்பீட்டு நிறுவனம் கேட்ட படங்கள்/வீடியோ',
-  'record.howto': 'எப்படிப் பதிவு செய்வது', 'record.guide.mobility.1': 'போனை மாட்டின் உயரத்தில், 4–6 அடி தூரத்தில், பக்கவாட்டில் பிடியுங்கள்.',
+  'record.howto': 'எப்படிப் பதிவு செய்வது', 'record.guide.mobility.1': 'போனைப் படுக்கைவாட்டில், மாட்டின் உயரத்தில், சுமார் 4–6 மீட்டர் தூரத்தில் பிடியுங்கள்.',
   'record.guide.mobility.2': 'முழு மாடும் தெரிய வேண்டும் — தலை முதல் வால் வரை, நான்கு கால்களும்.',
   'record.guide.mobility.3': 'சமதளத்தில் நேர்கோட்டில் மெதுவாக மாட்டை நடத்த ஒருவரைக் கேளுங்கள்.',
   'record.guide.mobility.4': 'பகல் வெளிச்சம், கடும் நிழல் இல்லாமல். போனை அசைக்காமல் பிடியுங்கள்.',
