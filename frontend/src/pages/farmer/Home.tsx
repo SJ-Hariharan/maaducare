@@ -22,8 +22,10 @@ function PendingDrafts() {
   const [busy, setBusy] = useState<string | null>(null)
   const [pct, setPct] = useState(0)
   const [err, setErr] = useState<unknown>(null)
-  const load = () => drafts.all().then(setList).catch(() => setList([]))
-  useEffect(() => { void load() }, [])
+  const { user } = useAuth()
+  const load = () => (user ? drafts.forUser(user.id) : Promise.resolve([])).then(setList).catch(() => setList([]))
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => { void load() }, [user?.id])
   if (!list.length) return null
   const resume = async (d: Draft) => {
     setBusy(d.id); setErr(null)
@@ -41,11 +43,12 @@ function PendingDrafts() {
           <div className="text-sm"><b>{d.animalLabel}</b> · {t(`record.purpose.${d.purpose}`)}<div className="text-xs text-muted">{fmtDateTime(d.updatedAt, lang)} · {d.files.length}</div></div>
           <div className="flex gap-1">
             <Button size="md" onClick={() => resume(d)} loading={busy === d.id}>{busy === d.id ? `${pct}%` : t('home.resume')}</Button>
-            <Button size="md" variant="ghost" onClick={() => drafts.remove(d.id).then(load)} disabled={!!busy}>{t('home.discard')}</Button>
+            <Button size="md" variant="ghost" onClick={() => window.confirm(t('home.discard_confirm')) && drafts.remove(d.id).then(load)} disabled={!!busy}>{t('home.discard')}</Button>
           </div>
         </div>
       ))}
       {err != null && <ErrorNotice error={err} />}
+      <p className="mt-2 text-xs text-muted">{t('home.drafts_note')}</p>
     </Card>
   )
 }

@@ -12,6 +12,7 @@ x-backend-env: &backend-env
 
 services:
   db:
+    restart: unless-stopped
     image: postgres:16-alpine
     environment:
       POSTGRES_USER: maaducare
@@ -23,10 +24,12 @@ services:
       interval: 5s
       retries: 10
   redis:
+    restart: unless-stopped
     image: redis:7-alpine
     command: ["redis-server", "--appendonly", "yes"]
     volumes: [redisdata:/data]
   api:
+    restart: unless-stopped
     build: ./backend
     environment: *backend-env
     command: sh -c "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000 --proxy-headers"
@@ -34,16 +37,28 @@ services:
     depends_on:
       db: {condition: service_healthy}
       redis: {condition: service_started}
+    # Healthy only once `alembic upgrade head` has finished and uvicorn answers, so the worker never
+    # queries tables that do not exist yet.
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=3).status == 200 else 1)"]
+      interval: 5s
+      timeout: 5s
+      retries: 24
+      start_period: 10s
   worker:
+    restart: unless-stopped
     build: ./backend
     environment: *backend-env
     command: python -m app.worker.run
     volumes: [media:/data/storage]
-    depends_on: [api]
+    depends_on:
+      api: {condition: service_healthy}
   web:
+    restart: unless-stopped
     build: ./frontend
     ports: ["8080:80"]
-    depends_on: [api]
+    depends_on:
+      api: {condition: service_healthy}
 
 volumes:
   pgdata: {}

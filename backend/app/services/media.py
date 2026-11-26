@@ -142,6 +142,21 @@ def extract_frames(path: Path, duration_s: float | None, max_frames: int = 12, w
     return frames
 
 
+MAX_IMAGE_PIXELS = 50_000_000  # ~50 MP; larger images are rejected before full decoding
+
+
+def image_dimensions(path: Path) -> tuple[int, int] | None:
+    """Fully decodes the image; returns (width, height) or None when it is not a decodable picture."""
+    try:
+        data = np.fromfile(str(path), dtype=np.uint8)
+        img = cv2.imdecode(data, cv2.IMREAD_COLOR)
+    except Exception:
+        return None
+    if img is None or img.size == 0:
+        return None
+    return int(img.shape[1]), int(img.shape[0])
+
+
 def load_image(path: Path, width: int = 640) -> np.ndarray | None:
     img = cv2.imread(str(path), cv2.IMREAD_COLOR)
     if img is None:

@@ -5,7 +5,7 @@ import { Link, useNavigate } from 'react-router-dom'
 import { api } from '../../api/client'
 import type { Grant, Notification, Org, User } from '../../api/types'
 import { SectionTitle } from '../../components/Layout'
-import { Button, Card, Empty, ErrorNotice, Notice, PageHeader, Select, Spinner } from '../../components/ui'
+import { Button, Card, Empty, ErrorNotice, Field, Input, Notice, PageHeader, Select, Spinner } from '../../components/ui'
 import { useAuth } from '../../lib/auth'
 import { fmtDateTime } from '../../lib/format'
 import { useI18n } from '../../i18n'
@@ -13,7 +13,7 @@ import { useFarms } from './Farms'
 
 export function MorePage() {
   const { t } = useI18n()
-  const { logout } = useAuth()
+  const { signOut } = useAuth()
   const items = [
     { to: '/notifications', icon: Bell, label: t('notif.title') },
     { to: '/insurance', icon: ShieldCheck, label: t('ins.title') },
@@ -29,7 +29,7 @@ export function MorePage() {
             <i.icon className="size-5 text-leaf-700" /><span className="flex-1 font-semibold">{i.label}</span><ChevronRight className="size-5 text-muted" />
           </Link>
         ))}
-        <button onClick={logout} className="flex min-h-14 w-full items-center gap-3 rounded-2xl px-4 text-clay-700"><LogOut className="size-5" />{t('auth.logout')}</button>
+        <button onClick={() => void signOut()} className="flex min-h-14 w-full items-center gap-3 rounded-2xl px-4 text-clay-700"><LogOut className="size-5" />{t('auth.logout')}</button>
       </div>
     </div>
   )
@@ -74,7 +74,7 @@ function Sharing({ farmId }: { farmId: string }) {
   const grants = useQuery({ queryKey: ['grants', farmId], queryFn: () => api<Grant[]>(`/farms/${farmId}/grants`) })
   const orgs = useQuery({ queryKey: ['orgs'], queryFn: () => api<Org[]>('/organisations') })
   const [org, setOrg] = useState('')
-  const [scopes, setScopes] = useState({ can_view_profile: true, can_view_health: false, can_view_media: false, can_review_insurance: false })
+  const [scopes, setScopes] = useState({ can_view_profile: true, can_view_health: false, can_add_health_records: false, can_view_media: false, can_review_insurance: false })
   const add = useMutation({
     mutationFn: () => api(`/farms/${farmId}/grants`, { method: 'POST', body: { organisation_id: org, ...scopes } }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['grants', farmId] }),
@@ -83,14 +83,14 @@ function Sharing({ farmId }: { farmId: string }) {
     mutationFn: (gid: string) => api(`/farms/${farmId}/grants/${gid}`, { method: 'DELETE' }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['grants', farmId] }),
   })
-  const scopeKeys = [['can_view_profile', 'profile'], ['can_view_health', 'health'], ['can_view_media', 'media'], ['can_review_insurance', 'insurance']] as const
+  const scopeKeys = [['can_view_profile', 'profile'], ['can_view_health', 'health'], ['can_add_health_records', 'health_write'], ['can_view_media', 'media'], ['can_review_insurance', 'insurance']] as const
   return (
     <div className="space-y-3">
       <p className="text-sm text-muted">{t('settings.sharing_note')}</p>
       {grants.data?.filter((g) => !g.revoked_at).map((g) => (
         <div key={g.id} className="rounded-xl bg-paper p-3 text-sm">
           <div className="flex items-center justify-between"><b>{g.organisation.name}</b>
-            <Button size="md" variant="ghost" onClick={() => revoke.mutate(g.id)}>{t('settings.revoke')}</Button></div>
+            <Button size="md" variant="ghost" onClick={() => window.confirm(t('settings.revoke_confirm', { org: g.organisation.name })) && revoke.mutate(g.id)}>{t('settings.revoke')}</Button></div>
           <div className="text-xs text-muted">{scopeKeys.filter(([k]) => g[k]).map(([, s]) => t(`settings.scope.${s}`)).join(' · ')} · {fmtDateTime(g.granted_at, lang)}</div>
         </div>
       ))}
@@ -101,10 +101,13 @@ function Sharing({ farmId }: { farmId: string }) {
         </Select>
         {scopeKeys.map(([k, s]) => (
           <label key={k} className="flex items-center gap-3 text-sm">
-            <input type="checkbox" checked={scopes[k]} onChange={(e) => setScopes({ ...scopes, [k]: e.target.checked })} className="size-5 accent-leaf-600" />{t(`settings.scope.${s}`)}
+            <input type="checkbox" checked={scopes[k]} disabled={k === 'can_add_health_records' && !scopes.can_view_health}
+              onChange={(e) => setScopes({ ...scopes, [k]: e.target.checked, ...(k === 'can_view_health' && !e.target.checked ? { can_add_health_records: false } : {}) })}
+              className="size-5 accent-leaf-600" />{t(`settings.scope.${s}`)}
           </label>
         ))}
         {add.error && <ErrorNotice error={add.error} />}
+        {revoke.error && <ErrorNotice error={revoke.error} />}
         <Button size="md" icon={Users} onClick={() => add.mutate()} disabled={!org} loading={add.isPending}>{t('settings.add_sharing')}</Button>
       </div>
     </div>
@@ -122,11 +125,15 @@ export function SettingsPage() {
     onSuccess: () => qc.invalidateQueries({ queryKey: ['consents'] }),
   })
   const erase = useMutation({ mutationFn: () => api('/auth/me/erasure-request', { method: 'POST' }) })
+  const [langErr, setLangErr] = useState<unknown>(null)
   const changeLang = async (l: 'ta' | 'en') => {
     setLang(l)
-    await api<User>('/auth/me', { method: 'PATCH', body: { preferred_language: l } }).catch(() => {})
+    setLangErr(null)
+    await api<User>('/auth/me', { method: 'PATCH', body: { preferred_language: l } }).catch(setLangErr)
     void refresh()
   }
+  const [sharingFarm, setSharingFarm] = useState('')
+  const farmIdForSharing = farms.data?.find((f) => f.id === sharingFarm)?.id ?? farms.data?.[0]?.id
   const granted = (p: string) => consents.data?.find((c) => c.purpose === p)?.granted ?? false
   return (
     <div>
@@ -137,25 +144,74 @@ export function SettingsPage() {
           <Button key={l} variant={lang === l ? 'primary' : 'secondary'} onClick={() => changeLang(l)}>{l === 'ta' ? 'தமிழ்' : 'English'}</Button>
         ))}
       </div>
+      {langErr != null && <div className="mt-2"><ErrorNotice error={langErr} /></div>}
       <SectionTitle>{t('settings.consents')}</SectionTitle>
       <Card className="space-y-3">
         {(['research_use', 'location'] as const).map((p) => (
           <label key={p} className="flex gap-3 text-sm">
-            <input type="checkbox" checked={granted(p)} onChange={(e) => setConsent.mutate({ purpose: p, granted: e.target.checked })} className="mt-1 size-5 shrink-0 accent-leaf-600" />
-            {t(p === 'research_use' ? 'auth.consent_research' : 'auth.consent_location')}
+            <input type="checkbox" checked={granted(p)} disabled={setConsent.isPending || consents.isLoading}
+              onChange={(e) => setConsent.mutate({ purpose: p, granted: e.target.checked })} className="mt-1 size-5 shrink-0 accent-leaf-600" />
+            <span>{t(p === 'research_use' ? 'auth.consent_research' : 'auth.consent_location')}
+              <span className="block text-xs text-muted">{t(p === 'research_use' ? 'settings.research_withdraw_note' : 'settings.location_withdraw_note')}</span></span>
           </label>
         ))}
+        <p className="flex gap-2 text-xs text-muted"><Info className="size-4 shrink-0" aria-hidden />{t('settings.storage_consent_note')}</p>
+        {setConsent.error && <ErrorNotice error={setConsent.error} />}
       </Card>
       <SectionTitle>{t('settings.sharing')}</SectionTitle>
-      <Card>{farms.data?.[0] ? <Sharing farmId={farms.data[0].id} /> : <Spinner />}</Card>
+      <Card className="space-y-3">
+        {farms.isLoading && <Spinner />}
+        {farms.data?.length === 0 && <p className="text-sm text-muted">{t('settings.sharing_no_farm')}</p>}
+        {farms.data && farms.data.length > 1 && (
+          <Select value={sharingFarm} onChange={(e) => setSharingFarm(e.target.value)} aria-label={t('settings.sharing_farm')}>
+            {farms.data.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
+          </Select>
+        )}
+        {farmIdForSharing && <Sharing key={farmIdForSharing} farmId={farmIdForSharing} />}
+      </Card>
       <SectionTitle>{t('settings.erasure')}</SectionTitle>
       <Card>
         {erase.isSuccess ? <Notice tone="ok">{t('settings.erasure_done')}</Notice> : (
           <Button variant="secondary" onClick={() => window.confirm(t('settings.erasure_confirm')) && erase.mutate()} loading={erase.isPending}>{t('settings.erasure')}</Button>
         )}
+        {erase.error && <ErrorNotice error={erase.error} />}
       </Card>
+      <SectionTitle>{t('settings.security')}</SectionTitle>
+      <AccountSecurity />
       <SectionTitle>{t('settings.about')}</SectionTitle>
       <Card className="flex gap-2 text-xs text-muted"><Info className="size-4 shrink-0" />{t('app.tagline')}. {t('limit.not_a_diagnosis')} {t('heat.disclaimer.no_disease_prediction')}</Card>
     </div>
+  )
+}
+
+function AccountSecurity() {
+  const { t } = useI18n()
+  const { login, logout } = useAuth()
+  const [cur, setCur] = useState('')
+  const [next, setNext] = useState('')
+  const change = useMutation({
+    mutationFn: () => api<{ access_token: string; user: User }>('/auth/me/password', { method: 'POST', body: { current_password: cur, new_password: next } }),
+    onSuccess: (r) => { login(r.access_token, r.user); setCur(''); setNext('') },
+  })
+  const everywhere = useMutation({
+    mutationFn: () => api('/auth/me/sign-out-everywhere', { method: 'POST' }),
+    onSuccess: () => logout(),
+  })
+  return (
+    <Card className="space-y-3">
+      <form className="space-y-2" onSubmit={(e) => { e.preventDefault(); change.mutate() }}>
+        <Field label={t('settings.current_password')}><Input type="password" autoComplete="current-password" value={cur} onChange={(e) => setCur(e.target.value)} required /></Field>
+        <Field label={t('settings.new_password')} hint={t('auth.password_hint')}><Input type="password" autoComplete="new-password" minLength={8} value={next} onChange={(e) => setNext(e.target.value)} required /></Field>
+        {change.error && <ErrorNotice error={change.error} />}
+        {change.isSuccess && <Notice tone="ok">{t('settings.password_changed')}</Notice>}
+        <Button size="md" type="submit" loading={change.isPending} disabled={!cur || next.length < 8}>{t('settings.change_password')}</Button>
+      </form>
+      <div className="border-t border-line pt-3">
+        <p className="mb-2 text-xs text-muted">{t('settings.sign_out_everywhere_note')}</p>
+        <Button size="md" variant="secondary" loading={everywhere.isPending}
+          onClick={() => window.confirm(t('settings.sign_out_everywhere_confirm')) && everywhere.mutate()}>{t('settings.sign_out_everywhere')}</Button>
+        {everywhere.error && <ErrorNotice error={everywhere.error} />}
+      </div>
+    </Card>
   )
 }

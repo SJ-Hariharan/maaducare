@@ -27,7 +27,7 @@ def verify_password(password: str, hashed: str) -> bool:
         return False
 
 
-def create_access_token(user_id: uuid.UUID, role: str) -> str:
+def create_access_token(user_id: uuid.UUID, role: str, version: int = 0) -> str:
     s = get_settings()
     now = datetime.now(timezone.utc)
     payload = {
@@ -36,6 +36,7 @@ def create_access_token(user_id: uuid.UUID, role: str) -> str:
         "iat": int(now.timestamp()),
         "exp": int((now + timedelta(minutes=s.access_token_minutes)).timestamp()),
         "typ": "access",
+        "ver": version,
     }
     return jwt.encode(payload, s.secret_key, algorithm="HS256")
 

@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.core import audit
 from app.core.db import get_db
-from app.core.deps import accessible_farm_ids_query, get_current_user, get_farm_or_404, is_farmer_of
+from app.core.deps import accessible_farm_ids_query, get_current_user, get_farm_or_404, is_farm_owner
 from app.models import Animal, Farm, FarmAccessGrant, Organisation, User
 from app.models.enums import Role
 from app.schemas.common import FarmIn, FarmOut, FarmPatch, GrantIn, GrantOut, OrgOut
@@ -57,6 +57,8 @@ def get_farm(farm_id: uuid.UUID, user: User = Depends(get_current_user), db: Ses
 def update_farm(farm_id: uuid.UUID, body: FarmPatch, user: User = Depends(get_current_user),
                 db: Session = Depends(get_db)):
     farm = get_farm_or_404(db, user, farm_id, "write")
+    if not is_farm_owner(user, farm):
+        raise HTTPException(403, "only_farm_owner")
     data = body.model_dump(exclude_unset=True)
     for k in ("latitude", "longitude"):
         if k in data:
@@ -86,7 +88,7 @@ def create_grant(farm_id: uuid.UUID, body: GrantIn, user: User = Depends(get_cur
                  db: Session = Depends(get_db)):
     """The farmer (data principal) decides which institution sees what about their farm."""
     farm = get_farm_or_404(db, user, farm_id, "write")
-    if not is_farmer_of(db, user, farm):
+    if not is_farm_owner(user, farm):
         raise HTTPException(403, "only_farm_owner")
     if db.get(Organisation, body.organisation_id) is None:
         raise HTTPException(404, "organisation_not_found")
@@ -108,11 +110,13 @@ def create_grant(farm_id: uuid.UUID, body: GrantIn, user: User = Depends(get_cur
 def revoke_grant(farm_id: uuid.UUID, grant_id: uuid.UUID, user: User = Depends(get_current_user),
                  db: Session = Depends(get_db)):
     farm = get_farm_or_404(db, user, farm_id, "write")
-    if not is_farmer_of(db, user, farm):
+    if not is_farm_owner(user, farm):
         raise HTTPException(403, "only_farm_owner")
     g = db.get(FarmAccessGrant, grant_id)
     if g is None or g.farm_id != farm.id:
         raise HTTPException(404, "grant_not_found")
+    if g.revoked_at is not None:
+        return  # already revoked: keep the original revocation time, no duplicate audit entry
     g.revoked_at = datetime.now(timezone.utc)
     audit.record(db, action="grant.revoke", entity_type="farm_access_grant", entity_id=g.id, actor=user,
                  farm_id=farm.id)

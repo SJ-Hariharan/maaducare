@@ -19,6 +19,7 @@ export interface DraftFile {
 
 export interface Draft {
   id: string // also used as the server idempotency key (client_ref)
+  userId?: string // owner; drafts of other accounts on a shared phone are never shown or resumed
   animalId: string
   animalLabel: string
   purpose: RecordingPurpose
@@ -58,6 +59,8 @@ export const drafts = {
   get: (id: string) => tx<Draft | undefined>('readonly', (s) => s.get(id)),
   all: () => tx<Draft[]>('readonly', (s) => s.getAll()),
   remove: (id: string) => tx('readwrite', (s) => s.delete(id)),
+  /** Drafts belonging to this account (drafts saved before ownership was recorded count as the current user's). */
+  forUser: async (userId: string) => (await drafts.all()).filter((d) => !d.userId || d.userId === userId),
 }
 
 export const newDraftId = () =>

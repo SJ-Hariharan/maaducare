@@ -15,6 +15,9 @@ export const tokenStore = {
   clear: () => localStorage.removeItem(TOKEN_KEY),
 }
 
+/** Reachability seen by real API calls ("online"/"offline" events). navigator.onLine alone is unreliable. */
+export const connectivity = new EventTarget()
+
 let onUnauthorized: (() => void) | null = null
 export const setUnauthorizedHandler = (fn: () => void) => {
   onUnauthorized = fn
@@ -40,8 +43,10 @@ export async function api<T = unknown>(
     res = await fetch(`/api/v1${path}`, { method: opts.method ?? 'GET', headers, body, signal: opts.signal })
   } catch (e) {
     if ((e as Error).name === 'AbortError') throw e
+    connectivity.dispatchEvent(new Event('offline'))
     throw new ApiError(0, 'network_error')
   }
+  connectivity.dispatchEvent(new Event('online'))
   if (res.status === 401 && tok) onUnauthorized?.()
   if (!res.ok) {
     let code = `http_${res.status}`

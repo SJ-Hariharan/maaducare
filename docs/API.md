@@ -10,7 +10,8 @@ This document is derived from the FastAPI routers in `backend/app/api/*.py`, the
   `GET /api/health` (liveness, always `{"status": "ok"}`) and `GET /api/ready` (database and queue checks;
   returns `ok` or `degraded`).
 - **Authentication.** Send `Authorization: Bearer <jwt>`. The token is an HS256 JWT issued by
-  `POST /auth/login` or `POST /auth/register`, valid for 12 hours by default (`MC_ACCESS_TOKEN_MINUTES`).
+  `POST /auth/login` or `POST /auth/register`, valid for 12 hours by default (`MC_ACCESS_TOKEN_MINUTES`). Tokens carry a `ver` claim; a password change or
+  "sign out everywhere" invalidates all earlier tokens.
   Missing token returns 401 `not_authenticated`; bad, expired or inactive-user tokens return 401 `invalid_token`.
 - **Format.** JSON in and out. UUIDs are strings. Timestamps are ISO 8601 with timezone. Enum values are the
   lowercase strings listed in `backend/app/models/enums.py` (recording statuses are uppercase).
@@ -37,10 +38,14 @@ Access is decided per farm and per scope by `can_access_farm()` in `deps.py`.
 | Co-op admin (`coop_admin`) | profile, health, environment | Yes, same as above |
 | Platform admin (`platform_admin`) | profile, health, media, insurance, environment | No (read support). Has no write scopes |
 
-Scope to grant-flag mapping: `profile` and `environment` need `can_view_profile`; `health` and `health_write` need
-`can_view_health`; `media` needs `can_view_media`; `insurance` needs `can_review_insurance`. Grants are replaced
-(old row gets `revoked_at`) rather than deleted. A farmer-side membership check (`is_farmer_of`) is used for farmer
-writes, so members can act like owners even though some error messages say `only_farm_owner`.
+Scope to grant-flag mapping: `profile` and `environment` need `can_view_profile`; `health` needs `can_view_health`;
+`health_write` needs **both** `can_view_health` and `can_add_health_records` (a view-only health grant never allows
+writes); `media` needs `can_view_media`; `insurance` needs `can_review_insurance`. Grants are replaced (old row gets
+`revoked_at`) rather than deleted. Farm members can record and manage animals like the owner, but **only the owner**
+may edit the farm or create/revoke sharing grants (403 `only_farm_owner`).
+
+`AnimalOut.viewer_can_add_health` tells the client whether the *requesting* user may add health records for that
+animal, so the staff UI shows write actions only when the grant allows them.
 
 In the tables below, "farmer" means owner or member of the farm. "Grant" means the institutional role plus an
 active farm grant with the flag noted.
@@ -50,12 +55,14 @@ active farm grant with the flag noted.
 | Method | Path | Who may call | Request body | Response | Notes |
 |---|---|---|---|---|---|
 | POST | `/auth/register` | Anyone | `RegisterIn`: `phone` (10 to 13 digits, optional leading +), `full_name` (2-120), `password` (8-128), `preferred_language` (`ta` default, or `en`), `consent_data_storage` (must be true), `consent_research_use`, `consent_location` | 201 `TokenOut` (`access_token`, `token_type`, `user` as `UserOut`) | 422 `consent_data_storage_required`; 409 `phone_already_registered`. Creates a farmer and three consent rows. |
-| POST | `/auth/login` | Anyone | `LoginIn`: `phone`, `password` | 200 `TokenOut` | 401 `invalid_credentials`; 429 `too_many_attempts` (8 failures per phone and client IP in 300 s, held in process memory). |
+| POST | `/auth/login` | Anyone | `LoginIn`: `phone`, `password` | 200 `TokenOut` | 401 `invalid_credentials`; 429 `too_many_attempts` (8 failures per phone+client IP, or 20 per phone from any address, in 300 s; held in process memory). |
 | GET | `/auth/me` | Any signed-in user | none | `UserOut` (includes `role`, `organisation`, `is_demo`) | |
 | PATCH | `/auth/me` | Any signed-in user | `UserPatch`: `full_name?`, `preferred_language?` | `UserOut` | Role cannot be changed here. |
 | GET | `/auth/me/consents` | Any signed-in user | none | list of `ConsentOut` | Latest row per purpose. |
-| POST | `/auth/me/consents` | Any signed-in user | `ConsentIn`: `purpose`, `granted` | 201 `ConsentOut` | 422 `withdraw_storage_consent_via_erasure_request` (storage consent is withdrawn through erasure). Audited as `consent.change`. |
-| POST | `/auth/me/erasure-request` | Any signed-in user | none | 202 `{"status": "received"}` | Audited, and notifies every platform admin. Erasure itself is completed manually by the grievance officer. |
+| POST | `/auth/me/consents` | Any signed-in user | `ConsentIn`: `purpose`, `granted` | 201 `ConsentOut` | 422 `withdraw_storage_consent_via_erasure_request` (storage consent is withdrawn through erasure). Withdrawing `research_use` sets `consent_research = false` on all of the user's recordings; withdrawing `location` clears stored capture coordinates on the user's media. Capture location is only stored while location consent is granted. Audited as `consent.change` with counts. |
+| POST | `/auth/me/password` | Any signed-in user | `PasswordChangeIn`: `current_password`, `new_password` (8-128) | 200 `TokenOut` (new token) | 400 `wrong_current_password`. Increments `token_version`, so all other sessions stop working. Audited. |
+| POST | `/auth/me/sign-out-everywhere` | Any signed-in user | none | 204 | Increments `token_version`; every issued token, including the caller's, returns 401 `invalid_token`. For lost or shared phones. Audited. |
+| POST | `/auth/me/erasure-request` | Any signed-in user | none | 202 `{"status": "received"}` | Audited, and notifies every platform admin by account id (no phone/name copied into notifications). Erasure itself is completed manually by the grievance officer. |
 
 ## Farms and organisations (`/farms`, `/organisations`)
 
@@ -64,11 +71,11 @@ active farm grant with the flag noted.
 | GET | `/farms` | Anyone with `profile` access to the farm | none | list of `FarmOut` (with `animal_count`) | Farmers see owned and member farms. Institutions see farms with `can_view_profile`. |
 | POST | `/farms` | Farmer | `FarmIn`: `name` (1-120), `village?`, `district?`, `state?`, `latitude?`, `longitude?` | 201 `FarmOut` | 403 `only_farmers_create_farms`. Coordinates are rounded to 2 decimals (about 1 km). |
 | GET | `/farms/{farm_id}` | `profile` | none | `FarmOut` | 404 `farm_not_found`. |
-| PATCH | `/farms/{farm_id}` | Farmer (`write`) | `FarmPatch`: all `FarmIn` fields, optional | `FarmOut` | Audited as `farm.update`. |
+| PATCH | `/farms/{farm_id}` | Farm owner | `FarmPatch`: all `FarmIn` fields, optional | `FarmOut` | 403 `only_farm_owner` for members. Audited as `farm.update`. |
 | GET | `/organisations` | Any signed-in user | none | list of `OrgOut` (`id`, `name`, `kind`) | Used when a farmer chooses an institution to grant access to. |
 | GET | `/farms/{farm_id}/grants` | Farmer (`write`) | none | list of `GrantOut` | Includes revoked grants (history). |
-| POST | `/farms/{farm_id}/grants` | Farmer (`write`) | `GrantIn`: `organisation_id`, `can_view_profile` (default true), `can_view_health`, `can_view_media`, `can_review_insurance` | 201 `GrantOut` | 404 `organisation_not_found`. Any existing active grant for that organisation on the farm is revoked first. Audited as `grant.create`. |
-| DELETE | `/farms/{farm_id}/grants/{grant_id}` | Farmer (`write`) | none | 204 | 404 `grant_not_found`. Sets `revoked_at`; the row is kept. Audited as `grant.revoke`. |
+| POST | `/farms/{farm_id}/grants` | Farm owner | `GrantIn`: `organisation_id`, `can_view_profile` (default true), `can_view_health`, `can_add_health_records`, `can_view_media`, `can_review_insurance` | 201 `GrantOut` | 403 `only_farm_owner`; 404 `organisation_not_found`. Any existing active grant for that organisation on the farm is revoked first. Audited as `grant.create`. |
+| DELETE | `/farms/{farm_id}/grants/{grant_id}` | Farm owner | none | 204 | 403 `only_farm_owner`; 404 `grant_not_found`. Sets `revoked_at`; the row is kept. Revoking an already revoked grant is a no-op (original time kept, no second audit row). Audited as `grant.revoke`. In-progress uploads by that organisation's staff stop at the next chunk. |
 
 ## Animals, identifiers, health and timeline
 

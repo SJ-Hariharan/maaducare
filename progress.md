@@ -43,3 +43,106 @@ Bugs found by these runs and fixed: see docs/TEST_PLAN.md.
 - Veterinary review of triage rules; native-speaker review of Tamil; legal DPDP review.
 - Production items in docs/DEPLOYMENT.md (S3 storage, TLS, Redis-backed rate limit, sandboxed ffprobe, backups).
 - Git commits use a placeholder author ("MaaduCare Team <team@maaducare.invalid>") — amend to real team identities.
+
+## 2026-11-25 — Session 2: verification re-run and first Docker Compose attempt
+
+All results below were observed in this session; the Session 1 results above are historical. No application code was changed.
+
+### Checks run (actual results)
+- Backend pytest on SQLite (temporary file DB; no `MC_*` variables in the shell): **49 passed**.
+- Backend pytest on PostgreSQL 14 with `MC_TEST_DATABASE_URL` → `maaducare_test` (a separate database from the dev
+  database `maaducare` in the local cluster on :5433; the fixtures drop and recreate its `public` schema): **49 passed**.
+- Frontend: vitest **8 passed**; `tsc -b` no errors; `npm run build` succeeded (PWA service worker generated).
+- Playwright (Pixel 7 emulation, Playwright 1.65.1): **2 passed**. Run against a newly created disposable database
+  `maaducare_e2e` (migrated with `alembic upgrade head`), Redis db 1 and a temporary storage root, so the dev database was not
+  touched. The Chromium headless shell had to be re-installed (`npx playwright install chromium-headless-shell`).
+
+### Docker Compose (not completed)
+- Docker Desktop 4.88.1 (engine 29.7.2) was started; `docker compose config -q` passed (secret supplied from a temporary
+  env file outside the repo).
+- `docker compose build` **failed** at the backend Dockerfile's `apt-get install ffmpeg`: "Unable to connect to
+  deb.debian.org:http" for every package, then BuildKit "read-only file system".
+- During the build the host disk filled to 100 % (Docker.raw ≈ 26 GB allocated, and Docker Desktop's auto-updater was
+  staging an update at the same moment). After space was freed (≈ 5.9 GB free), the Docker daemon stopped responding to
+  `docker info`; it needs a manual restart of Docker Desktop.
+- Not yet determined whether the apt failure is a network/proxy restriction or a side effect of the disk filling.
+- Therefore: no container was started, and no web/API health check or workflow ran under Compose.
+
+### Next
+- Restart Docker Desktop, make sure there is ample free disk (≥ 10 GB recommended), and retry
+  `docker compose build`; if apt still cannot connect, check Docker Desktop's proxy/network settings.
+- Then: `docker compose up -d`, check `http://localhost:8080/` and `/api/health` through nginx, register a farmer and run
+  one recording through the worker.
+- Unchanged outstanding work: real phones and cattle recordings, veterinary review of triage rules, Tamil native-speaker
+  review, DPDP/legal review. The system is not production-ready.
+
+### Docker Compose retry (2026-11-26) — completed
+- After Docker Desktop was restarted (7.5 GB free), `docker compose build` succeeded, including the backend's
+  `apt-get install ffmpeg`. Yesterday's apt failure was therefore most likely a side effect of the full disk, not a network block.
+- `docker compose up -d`: db (healthy), redis, api, worker and web all running. Alembic migrated on api start.
+- **Corrupt build cache found:** the web image had been assembled from layers cached during yesterday's disk-full build.
+  `nginx.conf`, `index.html`, `sw.js`, the JS/CSS bundles and the icons were all **0 bytes**, so nginx had no server block and
+  reset every connection on :8080. The backend image was checked (no unexpected empty files, ffprobe 7.1.5, app imports,
+  `pip check` clean) and was fine. Fixed by `docker compose build --no-cache web`; no repository change was needed.
+- Checks through nginx on :8080: `/api/health` → 200 `{"status":"ok"}`; `/` and the deep link `/animals` → 200; `sw.js` served
+  with `Cache-Control: no-cache`.
+- Playwright `E2E_BASE_URL=http://localhost:8080` → **2 passed**: register → farm → animals → WebM upload → processed by the
+  containerized RQ worker (`process_recording` succeeded, attempt 1) → result and history; URL tampering → not found.
+  Media files were written to the `media` volume.
+- Observed issue (not fixed): the worker can start before the API finishes migrating, so the sweeper logs one
+  `UndefinedTable` error on first boot. It retries every 60 s and recovered here. Possible fix: give `api` a healthcheck
+  and make `worker` depend on `service_healthy`.
+- Disk: about 3.6 GB free after the builds. Docker images and build cache together use about 27 GB, much of it reclaimable.
+
+## 2026-11-26 — Session 3: completion pass (review fixes, account management, ops docs)
+
+Two read-only reviews (backend security/consent, frontend UX/a11y/i18n) were run and every finding was checked against
+the code before acting. One frontend finding was wrong: interrupted drafts *can* already be resumed from Home.
+
+### Fixed / added (all with tests)
+- **Compose startup race:** `api` now has a health check (passes only after `alembic upgrade head` and uvicorn are up);
+  `worker` and `web` wait for `service_healthy`; all services `restart: unless-stopped`. Verified on a cold start of a
+  throwaway Compose project: 0 sweeper errors, `/api/ready` ok.
+- **Security/consent (backend):** separate write-level health grant (`can_add_health_records`, migration
+  `8576b0b7bfca`) — previously any view-only health grant let vets write; evidence can no longer be added to a decided
+  case via a later-submitted recording; research-consent withdrawal clears earlier recordings' research flag;
+  location stored only with location consent and cleared on withdrawal; only the farm owner edits the farm or sharing;
+  revoking twice keeps the original time; in-progress staff uploads stop when the grant is revoked; reused
+  `client_ref` with a different animal → 409; images fully decoded on upload; BCS audited; erasure notifications no
+  longer copy the phone number; login limiter adds a per-phone limit and no longer grows on lookups; password change
+  and "sign out everywhere" revoke tokens (`users.token_version`); consent ordering bug (1 s timestamps) fixed.
+- **Farmer UI:** sharing per farm (selector; no endless spinner without a farm), write-scope checkbox, confirm before
+  revoking, consent toggles show errors/pending state and explain what withdrawal does, password change, sign out
+  everywhere, farm edit, animal detail edit, confirmation before marking sold/died, specific failed/retrying result
+  messages, drafts tied to the account (shared phones), logout warns about unsent recordings and clears cached data,
+  `<html lang>` correct on first load, upload status announced to screen readers, offline banner follows real API
+  reachability (the in-app browser reports `navigator.onLine=false` while online).
+- **Staff UI:** all remaining hard-coded English moved to i18n (en + ta), errors shown for flag actions, reopen,
+  requeue, audit verify and list queries, labelled form controls, `aria-pressed` toggles ≥ 44 px, media tiles no longer
+  nest a video inside a button, vet write actions only shown when the grant allows (`viewer_can_add_health`).
+- **Docs:** new `docs/OPERATOR_HANDOFF.md` and `docs/PILOT_VALIDATION.md`; API, data model, security, limitations,
+  deployment, test plan and README updated.
+
+### Checks (actual results)
+Backend 65 passed (SQLite) and 65 passed (PostgreSQL `maaducare_test`); vitest 12 passed; `tsc -b` clean; build OK;
+Playwright 3 passed on the local stack against the disposable `maaducare_e2e` database; migration up/down/up on
+`maaducare_e2e` with data present.
+
+### Not done / blocked
+- Changed staff screens were not walked through manually in a browser.
+- Open engineering items (lower severity): Redis-backed rate limiting for multi-instance deployments, password reset
+  without an administrator (needs SMS/OTP decision), farm-member management UI, automated retention/erasure,
+  sandboxing ffprobe, per-read audit of platform-admin access.
+
+### Release level
+Classroom/demo: supported. Controlled supervised pilot: only after docs/PILOT_VALIDATION.md sections A–F (real devices,
+weak networks, consented real recordings, vet review, Tamil review, privacy/legal decisions). Production: not supported.
+
+### Compose re-run with the session-3 code (2026-11-26, after disk was freed — 43 GB free)
+- `docker compose build` succeeded (low-disk guard active); no empty files in the web or api images; the image
+  contains migration `8576b0b7bfca`.
+- `docker compose up -d` on the existing stack: `api` ran the migration on the existing database (3 earlier users kept),
+  became healthy, then `worker` and `web` started. Worker sweeper errors: **0** (race fixed). `/api/ready` ok, `/` 200.
+- Playwright `E2E_BASE_URL=http://localhost:8080` → **3 passed** (recording journey, URL tampering, account management).
+  The new recording's job succeeded in the containerized worker; no 5xx responses in the API log.
+- The stack is left running on :8080 (`docker compose down` stops it and keeps volumes).

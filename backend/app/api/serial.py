@@ -6,8 +6,8 @@ from sqlalchemy.orm import Session
 
 from app.core.security import sign_media_url
 from app.core.storage import get_storage
-from app.models import Animal, EvidenceFlag, MediaAsset, TriageAssessment, User
-from app.models.enums import FlagStatus, MediaKind, UploadStatus
+from app.models import Animal, EvidenceFlag, Farm, MediaAsset, TriageAssessment, User
+from app.models.enums import FlagStatus, MediaKind, Role, UploadStatus
 from app.schemas.common import AnimalOut, MediaOut
 
 
@@ -39,4 +39,9 @@ def animal_out(db: Session, animal: Animal, user: User, include_health: bool = T
         sa.select(sa.func.count(EvidenceFlag.id)).where(EvidenceFlag.animal_id == animal.id,
                                                         EvidenceFlag.status == FlagStatus.open)
     ).scalar() or 0
+    from app.core.deps import can_access_farm  # local import: deps imports models only
+
+    farm = db.get(Farm, animal.farm_id)
+    out.viewer_can_add_health = bool(farm) and can_access_farm(
+        db, user, farm, "write" if user.role == Role.farmer else "health_write")
     return out

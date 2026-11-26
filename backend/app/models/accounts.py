@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import uuid
-from datetime import datetime
+from datetime import datetime, timezone
 
 import sqlalchemy as sa
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -28,6 +28,8 @@ class User(IdMixin, TimestampMixin, Base):
     )
     preferred_language: Mapped[str] = mapped_column(sa.String(8), default="ta")
     is_active: Mapped[bool] = mapped_column(default=True)
+    # Incremented on password change / "sign out everywhere"; tokens carrying an older version are rejected.
+    token_version: Mapped[int] = mapped_column(default=0, server_default="0")
     is_demo: Mapped[bool] = mapped_column(default=False)
 
     organisation: Mapped[Organisation | None] = relationship()
@@ -41,7 +43,10 @@ class Consent(IdMixin, Base):
     purpose: Mapped[ConsentPurpose] = mapped_column(enum_col(ConsentPurpose, "consent_purpose"))
     granted: Mapped[bool]
     notice_version: Mapped[str] = mapped_column(sa.String(20))
-    created_at: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True), server_default=sa.func.now())
+    # Application-side microsecond timestamp: the server default has 1 s resolution on SQLite, and two consent
+    # changes within one second must still order correctly ("latest row wins").
+    created_at: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True), server_default=sa.func.now(),
+                                                 default=lambda: datetime.now(timezone.utc))
 
 
 class Farm(IdMixin, TimestampMixin, Base):
@@ -86,6 +91,9 @@ class FarmAccessGrant(IdMixin, Base):
     can_view_health: Mapped[bool] = mapped_column(default=False)
     can_view_media: Mapped[bool] = mapped_column(default=False)
     can_review_insurance: Mapped[bool] = mapped_column(default=False)
+    # Write-level health access (vet records, observations, BCS, recordings, identifier verification).
+    # Only effective together with can_view_health; a view-only grant never allows writes.
+    can_add_health_records: Mapped[bool] = mapped_column(default=False, server_default=sa.false())
     granted_by_id: Mapped[uuid.UUID] = mapped_column(sa.ForeignKey("users.id"))
     granted_at: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True), server_default=sa.func.now())
     revoked_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))

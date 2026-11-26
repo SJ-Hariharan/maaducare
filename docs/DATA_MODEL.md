@@ -97,7 +97,8 @@ erDiagram
 - **Purpose.** Every account: farmers, vets, insurer reviewers, co-op admins and platform admins.
 - **Key columns.** `id`, `phone` (20, unique, indexed, the login identifier), `full_name` (120), `password_hash`
   (Argon2id, 255), `role` (enum `user_role`: `farmer`, `vet`, `insurer`, `coop_admin`, `platform_admin`; default
-  `farmer`), `organisation_id`, `preferred_language` (8, default `ta`), `is_active`, `is_demo`, timestamps.
+  `farmer`), `organisation_id`, `preferred_language` (8, default `ta`), `is_active`, `token_version` (int, default 0; bumped on
+  password change / sign-out-everywhere to revoke tokens), `is_demo`, timestamps.
 - **Foreign keys.** `organisation_id` references `organisations.id`, **ON DELETE SET NULL**.
 - **Indexes and constraints.** Unique on `phone`. Index on `organisation_id`.
 - **Retention.** Deactivation (`is_active = false`) is how accounts are disabled. Account erasure is manual. Rows that
@@ -109,7 +110,8 @@ erDiagram
 - **Purpose.** Consent history per user and purpose. The latest row for each `(user, purpose)` is the current state.
 - **Key columns.** `id`, `user_id`, `purpose` (enum `consent_purpose`: `data_storage`, `research_use`, `location`,
   `institutional_sharing`), `granted` (boolean), `notice_version` (20, currently `2026-11-v1`), `created_at`
-  (server default). No `updated_at`.
+  (set by the application with microsecond precision, server default as fallback, so two changes within one second
+  still order correctly). No `updated_at`.
 - **Foreign keys.** `user_id` references `users.id`, **ON DELETE CASCADE**.
 - **Indexes and constraints.** Index on `user_id`. No uniqueness across purposes, so history accumulates.
 - **Retention.** **Append-only history.** The API only inserts rows. A withdrawal is a new row with `granted = false`.
@@ -143,6 +145,7 @@ erDiagram
 - **Purpose.** The farmer's consent to share specific information about one farm with one institution. This is the
   main data-sharing control.
 - **Key columns.** `id`, `farm_id`, `organisation_id`, `can_view_profile` (default true), `can_view_health`,
+  `can_add_health_records` (write-level health access; only effective together with `can_view_health`),
   `can_view_media`, `can_review_insurance` (each default false), `granted_by_id`, `granted_at` (server default),
   `revoked_at` (nullable).
 - **Foreign keys.** `farm_id` references `farms.id`, **ON DELETE CASCADE**. `organisation_id` references

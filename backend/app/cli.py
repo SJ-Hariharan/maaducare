@@ -72,7 +72,7 @@ def seed_demo() -> None:
         events.timeline(db, a.id, event_type="registered", ref_type="animal", ref_id=a.id,
                         summary={"local_id": local_id}, actor_id=farmer.id)
     # The demo farmer shares different scopes with each institution (as a real farmer would choose).
-    db.add(FarmAccessGrant(farm_id=farm.id, organisation_id=orgs["veterinary"].id, can_view_health=True,
+    db.add(FarmAccessGrant(farm_id=farm.id, organisation_id=orgs["veterinary"].id, can_view_health=True, can_add_health_records=True,
                            can_view_media=True, granted_by_id=farmer.id))
     db.add(FarmAccessGrant(farm_id=farm.id, organisation_id=orgs["insurer"].id, can_view_media=True,
                            can_review_insurance=True, granted_by_id=farmer.id))

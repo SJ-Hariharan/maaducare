@@ -36,6 +36,7 @@ from app.models import (
 from app.models.enums import (
     AnimalStatus,
     CaseStatus,
+    ConsentPurpose,
     EvidenceRole,
     MediaKind,
     RecordingStatus,
@@ -52,6 +53,7 @@ from app.schemas.common import (
     ResultOut,
 )
 from app.services import evidence_checks, events
+from app.services.consent import has_consent
 from app.services import media as mediasvc
 from app.worker.queue import enqueue_recording
 
@@ -71,7 +73,14 @@ def _get_asset_for_upload(db: Session, user: User, asset_id: uuid.UUID) -> Media
     asset = db.get(MediaAsset, asset_id)
     if asset is None or asset.uploaded_by_id != user.id:
         raise HTTPException(404, "media_not_found")
+    # Re-check farm access on every chunk/complete: a revoked grant must stop an in-progress staff upload.
+    farm = db.get(Farm, asset.farm_id)
+    if farm is None or not can_access_farm(db, user, farm, "write" if user.role == Role.farmer else "health_write"):
+        raise HTTPException(404, "media_not_found")
     return asset
+
+
+DECIDED_CASE = (CaseStatus.verified, CaseStatus.not_verified, CaseStatus.closed)
 
 
 def recording_out(db: Session, rec: RecordingSession, user: User) -> RecordingOut:
@@ -106,6 +115,9 @@ def create_recording(body: RecordingIn, user: User = Depends(get_current_user), 
         existing = db.execute(sa.select(RecordingSession).where(
             RecordingSession.client_ref == body.client_ref, RecordingSession.created_by_id == user.id)).scalar()
         if existing:
+            if (existing.animal_id != animal.id or existing.purpose != body.purpose
+                    or existing.insurance_case_id != body.insurance_case_id):
+                raise HTTPException(409, "client_ref_reused_for_different_recording")
             return recording_out(db, existing, user)  # retry of a create whose response was lost
     if body.observation_id:
         o = db.get(HealthObservation, body.observation_id)
@@ -115,11 +127,14 @@ def create_recording(body: RecordingIn, user: User = Depends(get_current_user), 
         c = db.get(InsuranceCase, body.insurance_case_id)
         if c is None or c.animal_id != animal.id:
             raise HTTPException(422, "case_must_belong_to_animal")
-    rec = RecordingSession(animal_id=animal.id, farm_id=animal.farm_id, created_by_id=user.id, **body.model_dump(exclude={"animal_id"}))
+        if c.status in DECIDED_CASE:
+            raise HTTPException(409, "case_already_decided")
+    fields = body.model_dump(exclude={"animal_id"})
+    rec = RecordingSession(animal_id=animal.id, farm_id=animal.farm_id, created_by_id=user.id, **fields)
     db.add(rec)
     db.flush()
     audit.record(db, action="recording.create", entity_type="recording", entity_id=rec.id, actor=user,
-                 farm_id=animal.farm_id, details={"purpose": body.purpose.value, "consent_research": body.consent_research})
+                 farm_id=animal.farm_id, details={"purpose": body.purpose.value, "consent_research": fields["consent_research"]})
     db.commit()
     db.refresh(rec)
     return recording_out(db, rec, user)
@@ -171,14 +186,16 @@ def create_media_slot(rec_id: uuid.UUID, body: MediaSlotIn, user: User = Depends
         if body.size_bytes > s.max_image_bytes:
             raise HTTPException(413, "image_too_large")
     asset_id = uuid.uuid4()
+    keep_location = body.latitude is not None and has_consent(db, user.id, ConsentPurpose.location)
     asset = MediaAsset(
         id=asset_id, farm_id=rec.farm_id, animal_id=rec.animal_id, recording_id=rec.id, uploaded_by_id=user.id,
         kind=body.kind, declared_mime=mime, original_filename=(body.filename or "")[:200] or None,
         storage_key=f"objects/{datetime.now(timezone.utc):%Y/%m}/{asset_id}", declared_size=body.size_bytes,
         client_captured_at=body.captured_at, capture_source=body.capture_source,
         evidence_role=body.evidence_role.value if body.evidence_role else None,
-        latitude=round(body.latitude, 3) if body.latitude is not None else None,
-        longitude=round(body.longitude, 3) if body.longitude is not None else None,
+        # Capture location is stored only with the uploader's current location consent.
+        latitude=round(body.latitude, 3) if keep_location else None,
+        longitude=round(body.longitude, 3) if keep_location and body.longitude is not None else None,
     )
     db.add(asset)
     db.commit()
@@ -270,6 +287,13 @@ def complete_upload(asset_id: uuid.UUID, user: User = Depends(get_current_user),
     if asset.kind == MediaKind.image and detected not in mediasvc.ALLOWED_IMAGE:
         _reject(db, asset, "content_is_not_a_supported_image")
     asset.detected_mime = detected
+    if asset.kind == MediaKind.image:
+        dims = mediasvc.image_dimensions(storage.local_path(f"incoming/{asset.id}.part"))
+        if dims is None:
+            _reject(db, asset, "image_unreadable")
+        if dims[0] * dims[1] > mediasvc.MAX_IMAGE_PIXELS:
+            _reject(db, asset, "image_resolution_too_high")
+        asset.width, asset.height = dims
     if asset.kind == MediaKind.video:
         try:
             info = mediasvc.probe(storage.local_path(f"incoming/{asset.id}.part"))
@@ -310,6 +334,8 @@ def submit_recording(rec_id: uuid.UUID, user: User = Depends(get_current_user), 
     rec.submitted_at = datetime.now(timezone.utc)
     if rec.insurance_case_id:
         case = db.get(InsuranceCase, rec.insurance_case_id)
+        if case.status in DECIDED_CASE:
+            raise HTTPException(409, "case_already_decided")
         for m in stored:
             role = EvidenceRole(m.evidence_role) if m.evidence_role else (
                 EvidenceRole.video if m.kind == MediaKind.video else EvidenceRole.other)

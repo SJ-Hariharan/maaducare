@@ -6,7 +6,7 @@ import { LoginPage, RegisterPage } from './pages/Auth'
 import { AnimalDetailPage } from './pages/farmer/AnimalDetail'
 import { AnimalsPage, NewAnimalPage } from './pages/farmer/Animals'
 import { EnvironmentPage } from './pages/farmer/EnvironmentPage'
-import { FarmsPage, NewFarmPage } from './pages/farmer/Farms'
+import { EditFarmPage, FarmsPage, NewFarmPage } from './pages/farmer/Farms'
 import { HealthCheckPage, ObservationPage } from './pages/farmer/HealthCheck'
 import { HomePage } from './pages/farmer/Home'
 import { FarmerCasePage, InsuranceListPage, NewCasePage } from './pages/farmer/Insurance'
@@ -62,6 +62,7 @@ export default function App() {
         <Route path="/environment" element={<EnvironmentPage />} />
         <Route path="/farms" element={<FarmsPage />} />
         <Route path="/farms/new" element={<NewFarmPage />} />
+        <Route path="/farms/:id/edit" element={<EditFarmPage />} />
         <Route path="/insurance" element={<InsuranceListPage />} />
         <Route path="/insurance/new" element={<NewCasePage />} />
         <Route path="/insurance/:id" element={<FarmerCasePage />} />

@@ -281,6 +281,8 @@ def add_bcs(animal_id: uuid.UUID, body: BcsIn, user: User = Depends(get_current_
     db.flush()
     events.timeline(db, a.id, event_type="bcs", ref_type="bcs", ref_id=r.id,
                     summary={"score": r.score, "assessor_role": r.assessor_role}, actor_id=user.id)
+    audit.record(db, action="bcs.create", entity_type="bcs", entity_id=r.id, actor=user, farm_id=a.farm_id,
+                 details={"score": r.score})
     db.commit()
     return r
 

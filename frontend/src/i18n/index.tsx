@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useState, type ReactNode } from 'react'
+import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react'
 import { en, type MsgKey } from './en'
 import { ta } from './ta'
 
@@ -26,6 +26,7 @@ export function I18nProvider({ children }: { children: ReactNode }) {
     document.documentElement.lang = l
     setLangState(l)
   }, [])
+  useEffect(() => { document.documentElement.lang = lang }, [lang]) // also on first load / login screen
   const t = useCallback((k: string, p?: Record<string, unknown>) => translate(lang, k, p), [lang])
   return <Ctx.Provider value={{ lang, setLang, t }}>{children}</Ctx.Provider>
 }

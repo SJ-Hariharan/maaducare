@@ -88,18 +88,19 @@ export function StaffDashboard() {
 export function StaffCases() {
   const { t, lang } = useI18n()
   const [status, setStatus] = useState('')
-  const { data, isLoading } = useQuery({ queryKey: ['cases', status], queryFn: () => api<Case[]>(`/insurance/cases${status ? `?status=${status}` : ''}`) })
+  const { data, isLoading, error } = useQuery({ queryKey: ['cases', status], queryFn: () => api<Case[]>(`/insurance/cases${status ? `?status=${status}` : ''}`) })
   return (
     <div>
       <PageHeader title={t('staff.cases')} action={
-        <Select value={status} onChange={(e) => setStatus(e.target.value)} className="w-48 min-h-10">
-          <option value="">All</option>{['open', 'evidence_requested', 'under_review', 'verified', 'not_verified', 'closed'].map((s) => <option key={s} value={s}>{t(`ins.status.${s}`)}</option>)}
+        <Select value={status} onChange={(e) => setStatus(e.target.value)} className="w-48 min-h-10" aria-label={t('staff.filter_status')}>
+          <option value="">{t('staff.all')}</option>{['open', 'evidence_requested', 'under_review', 'verified', 'not_verified', 'closed'].map((s) => <option key={s} value={s}>{t(`ins.status.${s}`)}</option>)}
         </Select>} />
       {isLoading && <Spinner />}
+      {error != null && <ErrorNotice error={error} />}
       {data?.length === 0 && <Empty>{t('ins.empty')}</Empty>}
       <div className="overflow-x-auto rounded-2xl border border-line bg-white">
         <table className="w-full text-sm">
-          <thead className="bg-paper text-left"><tr>{['Ref', 'Animal', 'Farm', 'Type', 'Status', 'Flags', 'Updated'].map((h) => <th key={h} className="p-3">{h}</th>)}</tr></thead>
+          <thead className="bg-paper text-left"><tr>{['ref', 'animal', 'farm', 'type', 'status', 'flags', 'updated'].map((h) => <th key={h} scope="col" className="p-3">{t(`staff.col.${h}`)}</th>)}</tr></thead>
           <tbody>{data?.map((c) => (
             <tr key={c.id} className="border-t border-line hover:bg-paper">
               <td className="p-3 font-semibold"><Link to={`/staff/cases/${c.id}`} className="text-leaf-700 underline">{c.reference}</Link></td>
@@ -123,15 +124,17 @@ function FlagCard({ f, onDone }: { f: Flag; onDone: () => void }) {
   const m = useMutation({ mutationFn: (status: string) => api(`/evidence-flags/${f.id}`, { method: 'PATCH', body: { status, note } }), onSuccess: onDone })
   return (
     <div className={clsx('rounded-xl border-l-4 p-3 text-sm', SEV[f.severity])}>
-      <div className="flex flex-wrap items-center gap-2 font-bold"><FlagIcon className="size-4" />{t(`flag.${f.flag_type}`)}<span className="text-xs font-normal uppercase">{f.severity}</span>
-        <span className="ml-auto text-xs font-normal">{f.status} · {fmtDateTime(f.created_at, lang)}</span></div>
+      <div className="flex flex-wrap items-center gap-2 font-bold"><FlagIcon className="size-4" aria-hidden />{t(`flag.${f.flag_type}`)}<span className="text-xs font-normal uppercase">{t(`flag.severity.${f.severity}`)}</span>
+        <span className="ml-auto text-xs font-normal">{t(`flag.status.${f.status}`)} · {fmtDateTime(f.created_at, lang)}</span></div>
       <p className="mt-1">{f.explanation}</p>
-      {f.details.distance != null && <p className="text-xs text-muted">pHash distance {f.details.distance}/64 (≤ {f.details.threshold})</p>}
-      {f.details.other_record === 'outside_your_access' && <p className="text-xs text-muted">Matching record belongs to a farm outside your access; a platform administrator can follow up.</p>}
-      {f.resolution_note && <p className="mt-1 text-xs"><b>Note:</b> {f.resolution_note}</p>}
+      {f.details.distance != null && <p className="text-xs text-muted">{t('flag.phash_distance', { d: f.details.distance, th: f.details.threshold })}</p>}
+      {f.details.other_record === 'outside_your_access' && <p className="text-xs text-muted">{t('flag.outside_access')}</p>}
+      {f.resolution_note && <p className="mt-1 text-xs"><b>{t('flag.note')}:</b> {f.resolution_note}</p>}
       {f.status === 'open' && (
         <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-3">
-          <Input value={note} onChange={(e) => setNote(e.target.value)} placeholder={t('staff.flag_note')} className="min-h-10 text-sm sm:col-span-3" />
+          <label className="text-xs font-semibold sm:col-span-3">{t('staff.flag_note')}
+            <Input value={note} onChange={(e) => setNote(e.target.value)} className="mt-1 min-h-10 text-sm" /></label>
+          {m.error && <div className="sm:col-span-3"><ErrorNotice error={m.error} /></div>}
           <Button size="md" variant="secondary" disabled={note.length < 3} onClick={() => m.mutate('acknowledged')}>{t('staff.flag_ack')}</Button>
           <Button size="md" variant="secondary" disabled={note.length < 3} onClick={() => m.mutate('dismissed')}>{t('staff.flag_dismiss')}</Button>
           <Button size="md" variant="secondary" disabled={note.length < 3} onClick={() => m.mutate('confirmed')}>{t('staff.flag_confirm')}</Button>
@@ -143,15 +146,21 @@ function FlagCard({ f, onDone }: { f: Flag; onDone: () => void }) {
 
 function MediaTile({ m, label, selected, onClick }: { m: Media; label?: string; selected?: boolean; onClick?: () => void }) {
   const { t, lang } = useI18n()
+  const name = label ?? (m.evidence_role ? t(`role.${m.evidence_role}`) : t(`media.kind.${m.kind}`))
   return (
-    <button onClick={onClick} className={clsx('block w-full overflow-hidden rounded-xl border-2 text-left', selected ? 'border-turmeric-500' : 'border-transparent')}>
-      {m.kind === 'video' ? <video src={m.preview_url ?? m.url ?? undefined} poster={m.thumb_url ?? undefined} controls className="aspect-video w-full bg-ink" />
-        : <img src={m.url ?? undefined} alt="" className="aspect-square w-full bg-paper object-contain" />}
+    <div className={clsx('overflow-hidden rounded-xl border-2', selected ? 'border-turmeric-500' : 'border-transparent')}>
+      {m.kind === 'video' ? <video src={m.preview_url ?? m.url ?? undefined} poster={m.thumb_url ?? undefined} controls aria-label={name} className="aspect-video w-full bg-ink" />
+        : <img src={m.url ?? undefined} alt={`${name} · ${fmtDateTime(m.client_captured_at ?? m.created_at, lang)}`} className="aspect-square w-full bg-paper object-contain" />}
       <div className="p-1 text-[11px] leading-tight text-muted">
-        {label ?? (m.evidence_role ? t(`role.${m.evidence_role}`) : m.kind)} · {m.capture_source} · {fmtDateTime(m.client_captured_at ?? m.created_at, lang)}
+        {name} · {t(`media.source.${m.capture_source}`)} · {fmtDateTime(m.client_captured_at ?? m.created_at, lang)}
         <div className="truncate font-mono">sha256 {m.sha256?.slice(0, 16)}…</div>
       </div>
-    </button>
+      {onClick && (
+        <button onClick={onClick} aria-pressed={!!selected} className={clsx('min-h-11 w-full text-xs font-semibold', selected ? 'bg-turmeric-100 text-turmeric-700' : 'bg-paper text-leaf-700')}>
+          {selected ? t('staff.compare_remove') : t('staff.compare_add')}
+        </button>
+      )}
+    </div>
   )
 }
 
@@ -189,21 +198,21 @@ export function StaffCaseReview() {
         <div className="space-y-4 lg:col-span-2">
           <Card>
             <div className="flex flex-wrap gap-x-6 gap-y-1 text-sm">
-              <span><b>Status:</b> {t(`ins.status.${c.status}`)}</span>
-              <span><b>Animal:</b> <Link className="text-leaf-700 underline" to={`/staff/animals/${c.animal_id}`}>{c.animal_label}</Link> ({t(`animal.${c.animal.species}`)}, {c.animal.breed ?? '—'})</span>
-              <span><b>Farm:</b> {c.farm_name}</span>
-              <span><b>Incident:</b> {fmtDate(c.incident_date, lang)}</span>
-              <span><b>Opened:</b> {fmtDateTime(c.created_at, lang)}</span>
+              <span><b>{t('staff.label.status')}:</b> {t(`ins.status.${c.status}`)}</span>
+              <span><b>{t('staff.label.animal')}:</b> <Link className="text-leaf-700 underline" to={`/staff/animals/${c.animal_id}`}>{c.animal_label}</Link> ({t(`animal.${c.animal.species}`)}, {c.animal.breed ?? '—'})</span>
+              <span><b>{t('staff.label.farm')}:</b> {c.farm_name}</span>
+              <span><b>{t('staff.label.incident')}:</b> {fmtDate(c.incident_date, lang)}</span>
+              <span><b>{t('staff.label.opened')}:</b> {fmtDateTime(c.created_at, lang)}</span>
             </div>
             {c.description && <p className="mt-2 text-sm">{c.description}</p>}
             <div className="mt-2 text-sm">
-              {c.animal.identifiers.map((i) => <div key={i.id}>{i.kind}: <b className="font-mono">{i.value}</b> — <span className={i.verification_status === 'verified' ? 'text-leaf-700' : 'text-turmeric-700'}>{t(`animal.${i.verification_status}`)}</span> ({i.source})</div>)}
-              {c.policy && <div>Policy: {c.policy.insurer_name} {c.policy.policy_number}</div>}
+              {c.animal.identifiers.map((i) => <div key={i.id}>{t(`ident.${i.kind}`)}: <b className="font-mono">{i.value}</b> — <span className={i.verification_status === 'verified' ? 'text-leaf-700' : 'text-turmeric-700'}>{t(`animal.${i.verification_status}`)}</span> ({t(`ident.source.${i.source}`)})</div>)}
+              {c.policy && <div>{t('staff.label.policy')}: {c.policy.insurer_name} {c.policy.policy_number}</div>}
             </div>
           </Card>
           <Card>
             <h2 className="mb-2 font-bold">{t('staff.compare')}</h2>
-            {comparing.length < 2 && <p className="text-sm text-muted">Select two items below to compare side by side.</p>}
+            {comparing.length < 2 && <p className="text-sm text-muted">{t('staff.compare_hint')}</p>}
             <div className="grid grid-cols-2 gap-2">{comparing.map((m) => <MediaTile key={m.id} m={m} />)}</div>
           </Card>
           <section>
@@ -217,7 +226,7 @@ export function StaffCaseReview() {
             </div>
           </section>
           <section>
-            <h2 className="mb-2 font-bold">Timeline</h2>
+            <h2 className="mb-2 font-bold">{t('staff.timeline')}</h2>
             <Card className="max-h-96 overflow-y-auto text-sm">
               {c.timeline.map((e) => <div key={e.id} className="border-b border-line py-1 last:border-0">{fmtDateTime(e.occurred_at, lang)} — {t(`timeline.${e.event_type}`)} {e.summary.reference ?? ''} {e.summary.status ? t(`status.${e.summary.status}`) : ''}</div>)}
             </Card>
@@ -226,7 +235,7 @@ export function StaffCaseReview() {
         <div className="space-y-4">
           <Card>
             <h2 className="mb-1 font-bold">{t('ins.missing')}</h2>
-            {c.checklist.missing_roles.length === 0 ? <p className="flex items-center gap-1 text-sm text-leaf-700"><CheckCircle2 className="size-4" /> none</p>
+            {c.checklist.missing_roles.length === 0 ? <p className="flex items-center gap-1 text-sm text-leaf-700"><CheckCircle2 className="size-4" aria-hidden /> {t('staff.none_missing')}</p>
               : <ul className="list-disc pl-5 text-sm">{c.checklist.missing_roles.map((r) => <li key={r}>{t(`role.${r}`)}</li>)}</ul>}
             {c.checklist.consistency_notes.map((n) => <Notice key={n} tone="warn" className="mt-2">{t(`staff.consistency.${n}`)}</Notice>)}
           </Card>
@@ -239,33 +248,35 @@ export function StaffCaseReview() {
             <Card className="space-y-3">
               {decided ? (
                 <>
-                  <p className="text-sm">Decision: <b>{c.decision ? t(`staff.decision.${c.decision}`) : t(`ins.status.${c.status}`)}</b> · {fmtDateTime(c.decided_at, lang)}</p>
+                  <p className="text-sm">{t('staff.label.decision')}: <b>{c.decision ? t(`staff.decision.${c.decision}`) : t(`ins.status.${c.status}`)}</b> · {fmtDateTime(c.decided_at, lang)}</p>
                   <Field label={t('staff.reason')}><Input value={note} onChange={(e) => setNote(e.target.value)} /></Field>
-                  <Button size="md" variant="secondary" disabled={!note} onClick={() => reopen.mutate()} loading={reopen.isPending}>Reopen for review</Button>
+                  <Button size="md" variant="secondary" disabled={!note} onClick={() => reopen.mutate()} loading={reopen.isPending}>{t('staff.reopen')}</Button>
+                  {reopen.error && <ErrorNotice error={reopen.error} />}
                 </>
               ) : (
                 <>
-                  <div className="grid grid-cols-3 gap-1">
+                  <div className="grid grid-cols-3 gap-1" role="group" aria-label={t('staff.action_type')}>
                     {(['request_evidence', 'decision', 'comment'] as const).map((k) => (
-                      <button key={k} onClick={() => setMode(k)} className={clsx('rounded-lg px-2 py-2 text-xs font-semibold', mode === k ? 'bg-leaf-600 text-white' : 'bg-paper')}>
+                      <button key={k} onClick={() => setMode(k)} aria-pressed={mode === k} className={clsx('min-h-11 rounded-lg px-2 py-2 text-xs font-semibold', mode === k ? 'bg-leaf-600 text-white' : 'bg-paper')}>
                         {t(k === 'request_evidence' ? 'staff.request_evidence' : k === 'decision' ? 'staff.decide' : 'staff.comment')}
                       </button>
                     ))}
                   </div>
                   {mode === 'request_evidence' && (
-                    <div className="flex flex-wrap gap-1">
+                    <div className="flex flex-wrap gap-1" role="group" aria-label={t('staff.requested_items')}>
                       {['ear_tag_photo', 'registration_photo', 'muzzle_photo', 'coat_photo', 'incident_photo', 'video'].map((r) => (
-                        <button key={r} onClick={() => setRoles((x) => (x.includes(r) ? x.filter((y) => y !== r) : [...x, r]))}
-                          className={clsx('rounded-full border px-2 py-1 text-xs', roles.includes(r) ? 'border-leaf-600 bg-leaf-50' : 'border-line')}>{t(`role.${r}`)}</button>
+                        <button key={r} onClick={() => setRoles((x) => (x.includes(r) ? x.filter((y) => y !== r) : [...x, r]))} aria-pressed={roles.includes(r)}
+                          className={clsx('min-h-11 rounded-full border px-3 py-1 text-xs', roles.includes(r) ? 'border-leaf-600 bg-leaf-50 font-semibold' : 'border-line')}>{roles.includes(r) ? '✓ ' : ''}{t(`role.${r}`)}</button>
                       ))}
                     </div>
                   )}
                   {mode === 'decision' && (
-                    <Select value={decision} onChange={(e) => setDecision(e.target.value)}>
+                    <Field label={t('staff.label.decision')}><Select value={decision} onChange={(e) => setDecision(e.target.value)}>
                       {['verified', 'not_verified', 'needs_more_information'].map((d) => <option key={d} value={d}>{t(`staff.decision.${d}`)}</option>)}
-                    </Select>
+                    </Select></Field>
                   )}
-                  <textarea value={note} onChange={(e) => setNote(e.target.value)} rows={3} placeholder={mode === 'decision' ? t('staff.reason') : t('ins.note')} className="block w-full rounded-xl border border-line p-2 text-sm" />
+                  <Field label={mode === 'decision' ? t('staff.reason') : t('ins.note')}>
+                    <textarea value={note} onChange={(e) => setNote(e.target.value)} rows={3} className="block w-full rounded-xl border border-line p-2 text-sm" /></Field>
                   {act.error && <ErrorNotice error={act.error} />}
                   <Button className="w-full" onClick={() => act.mutate()} loading={act.isPending}
                     disabled={(mode === 'decision' && !note) || (mode === 'request_evidence' && !roles.length && !note) || (mode === 'comment' && !note)}>
@@ -280,7 +291,7 @@ export function StaffCaseReview() {
             <div className="space-y-2 text-sm">
               {c.actions.map((a) => (
                 <div key={a.id} className="border-b border-line pb-2 last:border-0">
-                  <b>{a.kind}</b>{a.decision && ` → ${t(`staff.decision.${a.decision}`)}`} · {a.actor_name} ({a.actor_role})
+                  <b>{t(`staff.action.${a.kind}`)}</b>{a.decision && ` → ${t(`staff.decision.${a.decision}`)}`} · {a.actor_name} ({t(`role_name.${a.actor_role}`)})
                   {a.requested_roles?.length ? <div className="text-xs">{a.requested_roles.map((r) => t(`role.${r}`)).join(', ')}</div> : null}
                   {a.note && <div>{a.note}</div>}<div className="text-xs text-muted">{fmtDateTime(a.created_at, lang)}</div>
                 </div>
@@ -296,17 +307,18 @@ export function StaffCaseReview() {
 export function StaffFlags() {
   const { t } = useI18n()
   const qc = useQueryClient()
-  const { data, isLoading } = useQuery({ queryKey: ['flags'], queryFn: () => api<Flag[]>('/evidence-flags') })
+  const { data, isLoading, error } = useQuery({ queryKey: ['flags'], queryFn: () => api<Flag[]>('/evidence-flags') })
   return (
     <div>
       <PageHeader title={t('staff.flags')} />
       <Notice className="mb-3">{t('staff.flag_disclaimer')}</Notice>
       {isLoading && <Spinner />}
-      {data?.length === 0 && <Empty>—</Empty>}
+      {error != null && <ErrorNotice error={error} />}
+      {data?.length === 0 && <Empty>{t('staff.no_flags')}</Empty>}
       <div className="space-y-2">{data?.map((f) => (
         <div key={f.id}>
-          {f.case_id && <Link to={`/staff/cases/${f.case_id}`} className="text-xs text-leaf-700 underline">case →</Link>}
-          {f.animal_id && <Link to={`/staff/animals/${f.animal_id}`} className="ml-2 text-xs text-leaf-700 underline">animal →</Link>}
+          {f.case_id && <Link to={`/staff/cases/${f.case_id}`} className="text-xs text-leaf-700 underline">{t('staff.open_case')} →</Link>}
+          {f.animal_id && <Link to={`/staff/animals/${f.animal_id}`} className="ml-2 text-xs text-leaf-700 underline">{t('staff.open_animal')} →</Link>}
           <FlagCard f={f} onDone={() => qc.invalidateQueries({ queryKey: ['flags'] })} />
         </div>
       ))}</div>
@@ -316,11 +328,12 @@ export function StaffFlags() {
 
 export function StaffFarms() {
   const { t } = useI18n()
-  const { data, isLoading } = useQuery({ queryKey: ['inst-farms'], queryFn: () => api<{ id: string; name: string; village: string | null; district: string | null; animals: number; is_demo: boolean }[]>('/institution/farms') })
+  const { data, isLoading, error } = useQuery({ queryKey: ['inst-farms'], queryFn: () => api<{ id: string; name: string; village: string | null; district: string | null; animals: number; is_demo: boolean }[]>('/institution/farms') })
   return (
     <div>
       <PageHeader title={t('staff.farms')} />
       {isLoading && <Spinner />}
+      {error != null && <ErrorNotice error={error} />}
       {data?.length === 0 && <Empty>{t('staff.no_access')}</Empty>}
       <div className="grid gap-2 md:grid-cols-2">
         {data?.map((f) => (
@@ -367,10 +380,10 @@ function VetRecordForm({ animalId }: { animalId: string }) {
   })
   return (
     <div className="space-y-2">
-      <Input type="date" value={v.visit_date} onChange={(e) => setV({ ...v, visit_date: e.target.value })} />
-      <Input placeholder="Vet name" value={v.vet_name ?? ''} onChange={(e) => setV({ ...v, vet_name: e.target.value })} />
-      <textarea placeholder="Findings (written by the vet)" value={v.findings ?? ''} onChange={(e) => setV({ ...v, findings: e.target.value })} className="block w-full rounded-xl border border-line p-2 text-sm" rows={2} />
-      <textarea placeholder="Treatment" value={v.treatment ?? ''} onChange={(e) => setV({ ...v, treatment: e.target.value })} className="block w-full rounded-xl border border-line p-2 text-sm" rows={2} />
+      <Field label={t('vet.visit_date')}><Input type="date" value={v.visit_date} onChange={(e) => setV({ ...v, visit_date: e.target.value })} /></Field>
+      <Field label={t('vet.name')}><Input value={v.vet_name ?? ''} onChange={(e) => setV({ ...v, vet_name: e.target.value })} /></Field>
+      <Field label={t('vet.findings')}><textarea value={v.findings ?? ''} onChange={(e) => setV({ ...v, findings: e.target.value })} className="block w-full rounded-xl border border-line p-2 text-sm" rows={2} /></Field>
+      <Field label={t('vet.treatment')}><textarea value={v.treatment ?? ''} onChange={(e) => setV({ ...v, treatment: e.target.value })} className="block w-full rounded-xl border border-line p-2 text-sm" rows={2} /></Field>
       {m.error && <ErrorNotice error={m.error} />}
       {m.isSuccess && <Notice tone="ok">{t('common.done')}</Notice>}
       <Button size="md" onClick={() => m.mutate()} loading={m.isPending} disabled={!v.findings}>{t('common.save')}</Button>
@@ -403,17 +416,18 @@ export function StaffAnimal() {
           <h2 className="mb-2 font-bold">{t('animal.identifiers')}</h2>
           {a.identifiers.map((i) => (
             <div key={i.id} className="flex flex-wrap items-center gap-2 border-b border-line py-2 text-sm last:border-0">
-              <span className="flex-1">{i.kind}: <b className="font-mono">{i.value}</b> ({i.source})</span>
+              <span className="flex-1">{t(`ident.${i.kind}`)}: <b className="font-mono">{i.value}</b> ({t(`ident.source.${i.source}`)})</span>
               <span>{t(`animal.${i.verification_status}`)}</span>
-              {isVet && i.verification_status === 'unverified' && (
+              {isVet && a.viewer_can_add_health && i.verification_status === 'unverified' && (
                 <>
-                  <Button size="md" variant="secondary" onClick={() => verify.mutate({ iid: i.id, ok: true })}>Tag checked ✓</Button>
-                  <Button size="md" variant="ghost" onClick={() => verify.mutate({ iid: i.id, ok: false })}>Mismatch</Button>
+                  <Button size="md" variant="secondary" onClick={() => verify.mutate({ iid: i.id, ok: true })}>{t('vet.tag_checked')}</Button>
+                  <Button size="md" variant="ghost" onClick={() => verify.mutate({ iid: i.id, ok: false })}>{t('vet.tag_mismatch')}</Button>
                 </>
               )}
             </div>
           ))}
-          {isVet && <p className="mt-2 text-xs text-muted">Verification records that you physically read the tag on the animal; it is not a government-database check.</p>}
+          {verify.error && <ErrorNotice error={verify.error} />}
+          {isVet && <p className="mt-2 text-xs text-muted">{t('vet.verify_note')}</p>}
         </Card>
         {seesHealth && (
           <Card>
@@ -435,7 +449,8 @@ export function StaffAnimal() {
             ))}
           </Card>
         )}
-        {isVet && <Card><h2 className="mb-2 font-bold">Add veterinary record</h2><VetRecordForm animalId={a.id} /></Card>}
+        {isVet && a.viewer_can_add_health && <Card><h2 className="mb-2 font-bold">{t('vet.add_record')}</h2><VetRecordForm animalId={a.id} /></Card>}
+        {isVet && !a.viewer_can_add_health && <Notice>{t('vet.read_only_grant')}</Notice>}
         {recs.data && (
           <Card className="lg:col-span-2">
             <h2 className="mb-2 font-bold">{t('home.recent')}</h2>
@@ -452,21 +467,23 @@ export function StaffAnimal() {
 export function StaffAudit() {
   const { t, lang } = useI18n()
   const { user } = useAuth()
-  const { data, isLoading } = useQuery({ queryKey: ['audit'], queryFn: () => api<{ seq: number; occurred_at: string; actor: string | null; actor_role: string | null; action: string; entity_type: string; entity_id: string | null; details: Record<string, unknown>; hash: string }[]>('/admin/audit') })
+  const { data, isLoading, error } = useQuery({ queryKey: ['audit'], queryFn: () => api<{ seq: number; occurred_at: string; actor: string | null; actor_role: string | null; action: string; entity_type: string; entity_id: string | null; details: Record<string, unknown>; hash: string }[]>('/admin/audit') })
   const verify = useMutation({ mutationFn: () => api<{ valid: boolean; checked: number; broken_at_seq?: number; reason?: string }>('/admin/audit/verify') })
   return (
     <div>
       <PageHeader title={t('staff.audit')} action={user?.role === 'platform_admin' && <Button size="md" variant="secondary" onClick={() => verify.mutate()} loading={verify.isPending}>{t('staff.verify_chain')}</Button>} />
       {verify.data && (verify.data.valid ? <Notice tone="ok" className="mb-3">{t('staff.chain_ok', { n: verify.data.checked })}</Notice>
         : <Notice tone="danger" className="mb-3">{t('staff.chain_broken', { seq: verify.data.broken_at_seq, reason: verify.data.reason })}</Notice>)}
+      {verify.error && <ErrorNotice error={verify.error} />}
       {isLoading && <Spinner />}
+      {error != null && <ErrorNotice error={error} />}
       <div className="overflow-x-auto rounded-2xl border border-line bg-white">
         <table className="w-full text-xs">
-          <thead className="bg-paper text-left"><tr>{['#', 'Time', 'Actor', 'Action', 'Entity', 'Details', 'Hash'].map((h) => <th key={h} className="p-2">{h}</th>)}</tr></thead>
+          <thead className="bg-paper text-left"><tr>{['seq', 'time', 'actor', 'action', 'entity', 'details', 'hash'].map((h) => <th key={h} scope="col" className="p-2">{t(`audit.col.${h}`)}</th>)}</tr></thead>
           <tbody>{data?.map((e) => (
             <tr key={e.seq} className="border-t border-line align-top">
               <td className="p-2">{e.seq}</td><td className="p-2 whitespace-nowrap">{fmtDateTime(e.occurred_at, lang)}</td>
-              <td className="p-2">{e.actor ?? '—'} <span className="text-muted">{e.actor_role}</span></td><td className="p-2 font-semibold">{e.action}</td>
+              <td className="p-2">{e.actor ?? '—'} <span className="text-muted">{e.actor_role ? t(`role_name.${e.actor_role}`) : ''}</span></td><td className="p-2 font-semibold">{e.action}</td>
               <td className="p-2">{e.entity_type} <span className="font-mono text-muted">{e.entity_id?.slice(0, 8)}</span></td>
               <td className="max-w-xs truncate p-2 font-mono text-muted" title={JSON.stringify(e.details)}>{JSON.stringify(e.details)}</td>
               <td className="p-2 font-mono text-muted">{e.hash.slice(0, 10)}…</td>
@@ -480,16 +497,18 @@ export function StaffAudit() {
 export function StaffJobs() {
   const { t, lang } = useI18n()
   const qc = useQueryClient()
-  const { data, isLoading } = useQuery({ queryKey: ['jobs'], queryFn: () => api<Job[]>('/admin/jobs'), refetchInterval: 5000 })
+  const { data, isLoading, error } = useQuery({ queryKey: ['jobs'], queryFn: () => api<Job[]>('/admin/jobs'), refetchInterval: 5000 })
   const requeue = useMutation({ mutationFn: (jid: string) => api(`/admin/jobs/${jid}/requeue`, { method: 'POST' }), onSuccess: () => qc.invalidateQueries({ queryKey: ['jobs'] }) })
   return (
     <div>
       <PageHeader title={t('staff.jobs')} />
       {isLoading && <Spinner />}
-      {data?.length === 0 && <Empty icon={CheckCircle2}>No failed, retrying or pending jobs.</Empty>}
+      {error != null && <ErrorNotice error={error} />}
+      {requeue.error && <ErrorNotice error={requeue.error} />}
+      {data?.length === 0 && <Empty icon={CheckCircle2}>{t('staff.no_jobs')}</Empty>}
       <div className="space-y-2">{data?.map((j) => (
         <Card key={j.id} className="text-sm">
-          <div className="flex flex-wrap items-center gap-3"><b>{j.status}</b><span>attempts {j.attempts}/{j.max_attempts}</span>
+          <div className="flex flex-wrap items-center gap-3"><b>{t(`job.status.${j.status}`)}</b><span>{t('job.attempts', { a: j.attempts, m: j.max_attempts })}</span>
             <span className="text-muted">{fmtDateTime(j.enqueued_at, lang)}</span>
             {(j.status === 'failed' || j.status === 'queued') && <Button size="md" variant="secondary" className="ml-auto" onClick={() => requeue.mutate(j.id)}>{t('staff.requeue')}</Button>}
           </div>

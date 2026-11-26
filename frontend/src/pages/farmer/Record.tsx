@@ -12,6 +12,7 @@ import { fmtBytes } from '../../lib/format'
 import { newDraftId, type Draft, type DraftFile } from '../../lib/drafts'
 import { submitDraft, type SubmitProgress } from '../../lib/submitDraft'
 import { useI18n } from '../../i18n'
+import { useAuth } from '../../lib/auth'
 import { AnimalRow, useAnimals } from './Animals'
 
 const PURPOSES: { id: RecordingPurpose; icon: typeof Camera; media: ('video' | 'image')[] }[] = [
@@ -81,6 +82,7 @@ export function RecordPage() {
   const [submitErr, setSubmitErr] = useState<unknown>(null)
   const [busy, setBusy] = useState(false)
   const draftRef = useRef<Draft | null>(null)
+  const { user } = useAuth()
   const nativeVideo = useRef<HTMLInputElement>(null)
   const nativePhoto = useRef<HTMLInputElement>(null)
   const gallery = useRef<HTMLInputElement>(null)
@@ -112,7 +114,7 @@ export function RecordPage() {
     setBusy(true)
     setSubmitErr(null)
     const d: Draft = draftRef.current ?? {
-      id: newDraftId(), animalId: animal.id, animalLabel: animal.name || animal.local_id, purpose, caseId,
+      id: newDraftId(), userId: user?.id, animalId: animal.id, animalLabel: animal.name || animal.local_id, purpose, caseId,
       observation: obs, consentResearch, files, updatedAt: new Date().toISOString(),
     }
     draftRef.current = d
@@ -236,12 +238,12 @@ export function RecordPage() {
       {busy && progress && (
         <Card>
           <div className="mb-2 flex justify-between text-sm font-semibold">
-            <span>{progress.upload?.state === 'waiting_network' ? t('record.waiting_network')
+            <span aria-live="polite" role="status">{progress.upload?.state === 'waiting_network' ? t('record.waiting_network')
               : progress.upload?.state === 'retrying' ? t('record.retrying')
                 : progress.upload?.state === 'verifying' ? t('record.verifying') : t('record.uploading', { pct })}</span>
             <span>{progress.fileIndex + 1}/{progress.fileCount}</span>
           </div>
-          <div className="h-3 overflow-hidden rounded-full bg-leaf-50" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}>
+          <div className="h-3 overflow-hidden rounded-full bg-leaf-50" role="progressbar" aria-label={t('record.upload_progress')} aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}>
             <div className="h-full bg-leaf-600 transition-all" style={{ width: `${pct}%` }} />
           </div>
           <p className="mt-2 text-xs text-muted">{t('record.keep_open')}</p>
@@ -260,8 +262,9 @@ export function RecordPage() {
 
 /** Simple inline diagram: phone held side-on, animal walking across the frame. */
 function MobilityDiagram() {
+  const { t } = useI18n()
   return (
-    <svg viewBox="0 0 320 110" className="mt-3 w-full" role="img" aria-label="side view diagram">
+    <svg viewBox="0 0 320 110" className="mt-3 w-full" role="img" aria-label={t('record.side_view_diagram')}>
       <rect x="0" y="92" width="320" height="4" fill="#dcdccf" />
       <g fill="#2f6b3a">
         <rect x="150" y="40" width="90" height="32" rx="12" />

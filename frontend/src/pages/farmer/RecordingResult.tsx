@@ -124,7 +124,8 @@ export function RecordingResultPage() {
         {lastJob && lastJob.attempts > 1 && <p className="mt-1 text-center text-xs text-muted">{t('result.attempts', { a: lastJob.attempts, m: lastJob.max_attempts })}</p>}
       </Card>
       {rec.status === 'INCONCLUSIVE' && <Notice tone="warn">{t('suitability.retake')}</Notice>}
-      {rec.status === 'FAILED' && <Notice tone="danger">{t('notif.recording_failed', { animal: rec.animal_name })}</Notice>}
+      {rec.status === 'RETRYABLE' && <Notice tone="warn">{t('result.retryable_explain')}</Notice>}
+      {rec.status === 'FAILED' && <Notice tone="danger">{t('result.failed_explain')}</Notice>}
       {triage && <TriageCard triage={triage} />}
       {rec.media.length > 0 && (
         <div className="grid grid-cols-2 gap-2">

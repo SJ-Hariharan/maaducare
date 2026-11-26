@@ -97,6 +97,35 @@ function Bcs({ animal }: { animal: Animal }) {
   )
 }
 
+function EditDetails({ animal }: { animal: Animal }) {
+  const { t } = useI18n()
+  const qc = useQueryClient()
+  const [open, setOpen] = useState(false)
+  const [v, setV] = useState({ name: animal.name ?? '', breed: animal.breed ?? '', sex: animal.sex, approx_birth_year: animal.approx_birth_year?.toString() ?? '', notes: animal.notes ?? '' })
+  const m = useMutation({
+    mutationFn: () => api(`/animals/${animal.id}`, { method: 'PATCH', body: {
+      name: v.name || null, breed: v.breed || null, sex: v.sex, notes: v.notes || null,
+      approx_birth_year: v.approx_birth_year ? Number(v.approx_birth_year) : null } }),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ['animal', animal.id] }); qc.invalidateQueries({ queryKey: ['animals'] }); setOpen(false) },
+  })
+  if (!open) return <Button size="md" variant="secondary" onClick={() => setOpen(true)}>{t('animal.edit')}</Button>
+  return (
+    <form className="space-y-2" onSubmit={(e) => { e.preventDefault(); m.mutate() }}>
+      <Field label={t('animal.name')}><Input value={v.name} maxLength={80} onChange={(e) => setV({ ...v, name: e.target.value })} /></Field>
+      <Field label={t('animal.breed')}><Input value={v.breed} maxLength={80} onChange={(e) => setV({ ...v, breed: e.target.value })} /></Field>
+      <Field label={t('animal.sex')}><Select value={v.sex} onChange={(e) => setV({ ...v, sex: e.target.value as Animal['sex'] })}>
+        <option value="female">{t('animal.female')}</option><option value="male">{t('animal.male')}</option></Select></Field>
+      <Field label={t('animal.birth_year')}><Input type="number" inputMode="numeric" min={1990} max={2100} value={v.approx_birth_year} onChange={(e) => setV({ ...v, approx_birth_year: e.target.value })} /></Field>
+      <Field label={t('animal.notes')}><Input value={v.notes} maxLength={2000} onChange={(e) => setV({ ...v, notes: e.target.value })} /></Field>
+      {m.error && <ErrorNotice error={m.error} />}
+      <div className="flex gap-2">
+        <Button size="md" type="submit" loading={m.isPending}>{t('common.save')}</Button>
+        <Button size="md" type="button" variant="ghost" onClick={() => setOpen(false)}>{t('common.cancel')}</Button>
+      </div>
+    </form>
+  )
+}
+
 function StatusChange({ animal }: { animal: Animal }) {
   const { t } = useI18n()
   const qc = useQueryClient()
@@ -106,11 +135,16 @@ function StatusChange({ animal }: { animal: Animal }) {
     mutationFn: () => api(`/animals/${animal.id}/status`, { method: 'POST', body: { status, event_date: date } }),
     onSuccess: () => { qc.invalidateQueries({ queryKey: ['animal', animal.id] }); qc.invalidateQueries({ queryKey: ['animals'] }) },
   })
+  const save = () => window.confirm(t('animal.status_confirm', { name: animal.name || animal.local_id, status: t(`animal.status.${status}`) })) && m.mutate()
   return (
-    <div className="flex flex-wrap gap-2">
-      <Select value={status} onChange={(e) => setStatus(e.target.value as 'sold')} className="flex-1"><option value="sold">{t('animal.status.sold')}</option><option value="deceased">{t('animal.status.deceased')}</option></Select>
-      <Input type="date" value={date} onChange={(e) => setDate(e.target.value)} className="flex-1" />
-      <Button size="md" variant="secondary" onClick={() => m.mutate()} loading={m.isPending}>{t('common.save')}</Button>
+    <div className="space-y-2">
+      <div className="flex flex-wrap gap-2">
+        <Select value={status} onChange={(e) => setStatus(e.target.value as 'sold')} className="flex-1" aria-label={t('animal.change_status')}><option value="sold">{t('animal.status.sold')}</option><option value="deceased">{t('animal.status.deceased')}</option></Select>
+        <Input type="date" value={date} onChange={(e) => setDate(e.target.value)} className="flex-1" aria-label={t('animal.status_date')} />
+        <Button size="md" variant="secondary" onClick={save} loading={m.isPending}>{t('common.save')}</Button>
+      </div>
+      {m.error && <ErrorNotice error={m.error} />}
+      <p className="text-xs text-muted">{t('animal.status_note')}</p>
     </div>
   )
 }
@@ -154,7 +188,7 @@ export function AnimalDetailPage() {
         {a.identifiers.length === 0 && <p className="text-sm text-muted">—</p>}
         {a.identifiers.map((i) => (
           <div key={i.id} className="flex items-center justify-between gap-2 text-sm">
-            <span>{i.kind === 'pashu_aadhaar' ? 'Pashu Aadhaar' : t('animal.ear_tag')}: <b className="tracking-wider">{i.value}</b></span>
+            <span>{t(`ident.${i.kind}`)}: <b className="tracking-wider">{i.value}</b></span>
             <span className={i.verification_status === 'verified' ? 'text-leaf-700' : i.verification_status === 'disputed' ? 'text-clay-700' : 'text-turmeric-700'}>
               {t(`animal.${i.verification_status}`)}
             </span>
@@ -168,7 +202,7 @@ export function AnimalDetailPage() {
           <SectionTitle>{t('animal.set_photo')}</SectionTitle>
           <div className="flex gap-2 overflow-x-auto pb-1">
             {photos.map((m) => (
-              <button key={m.id} onClick={() => setPhoto.mutate(m.id)} className="shrink-0" aria-label={t('animal.set_photo')}>
+              <button key={m.id} onClick={() => setPhoto.mutate(m.id)} className="shrink-0" aria-label={t('animal.set_photo')} aria-pressed={a.profile_photo_url === (m.thumb_url ?? m.url)}>
                 <img src={m.thumb_url ?? m.url ?? ''} alt="" className="size-20 rounded-xl object-cover" />
               </button>
             ))}
@@ -195,6 +229,8 @@ export function AnimalDetailPage() {
 
       {a.status === 'active' && (
         <>
+          <SectionTitle>{t('animal.details')}</SectionTitle>
+          <Card><EditDetails animal={a} /></Card>
           <SectionTitle>{t('animal.bcs')}</SectionTitle>
           <Card><Bcs animal={a} /></Card>
           <SectionTitle>{t('animal.change_status')}</SectionTitle>

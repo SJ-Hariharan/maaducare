@@ -32,14 +32,19 @@ ROLE_CEILING: dict[Role, set[str]] = {
     Role.platform_admin: {"profile", "health", "media", "insurance", "environment"},
 }
 
-GRANT_FIELD = {
-    "profile": "can_view_profile",
-    "health": "can_view_health",
-    "health_write": "can_view_health",
-    "media": "can_view_media",
-    "insurance": "can_review_insurance",
-    "environment": "can_view_profile",
+# Every listed grant column must be true for the scope.
+GRANT_FIELD: dict[str, tuple[str, ...]] = {
+    "profile": ("can_view_profile",),
+    "health": ("can_view_health",),
+    "health_write": ("can_view_health", "can_add_health_records"),
+    "media": ("can_view_media",),
+    "insurance": ("can_review_insurance",),
+    "environment": ("can_view_profile",),
 }
+
+
+def _grant_conditions(scope: str):
+    return [getattr(FarmAccessGrant, f).is_(True) for f in GRANT_FIELD[scope]]
 
 _bearer = HTTPBearer(auto_error=False)
 
@@ -55,7 +60,7 @@ def get_current_user(
     except (jwt.PyJWTError, ValueError, KeyError):
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid_token")
     user = db.get(User, user_id)
-    if user is None or not user.is_active:
+    if user is None or not user.is_active or payload.get("ver", 0) != user.token_version:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid_token")
     return user
 
@@ -82,6 +87,11 @@ def is_farmer_of(db: Session, user: User, farm: Farm) -> bool:
     )
 
 
+def is_farm_owner(user: User, farm: Farm) -> bool:
+    """Only the owner (the data principal) may change sharing grants or farm details."""
+    return user.role == Role.farmer and farm.owner_id == user.id
+
+
 def can_access_farm(db: Session, user: User, farm: Farm, scope: Scope) -> bool:
     if user.role == Role.farmer:
         return is_farmer_of(db, user, farm)
@@ -92,14 +102,13 @@ def can_access_farm(db: Session, user: User, farm: Farm, scope: Scope) -> bool:
         return True
     if user.organisation_id is None:
         return False
-    field = getattr(FarmAccessGrant, GRANT_FIELD[scope])
     return (
         db.execute(
             sa.select(FarmAccessGrant.id).where(
                 FarmAccessGrant.farm_id == farm.id,
                 FarmAccessGrant.organisation_id == user.organisation_id,
                 FarmAccessGrant.revoked_at.is_(None),
-                field.is_(True),
+                *_grant_conditions(scope),
             )
         ).first()
         is not None
@@ -116,11 +125,10 @@ def accessible_farm_ids_query(user: User, scope: Scope):
         return sa.select(Farm.id).where(sa.false())
     if user.role == Role.platform_admin:
         return sa.select(Farm.id)
-    field = getattr(FarmAccessGrant, GRANT_FIELD[scope])
     return sa.select(FarmAccessGrant.farm_id).where(
         FarmAccessGrant.organisation_id == user.organisation_id,
         FarmAccessGrant.revoked_at.is_(None),
-        field.is_(True),
+        *_grant_conditions(scope),
     )
 
 

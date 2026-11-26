@@ -12,6 +12,10 @@ echo "MC_SECRET_KEY=$(python3 -c 'import secrets;print(secrets.token_urlsafe(48)
 docker compose up -d --build && docker compose exec api python -m app.cli seed-demo
 ```
 
+Start order is enforced by health checks: `db` healthy → `api` runs `alembic upgrade head` and becomes healthy only when
+`/api/health` answers → `worker` and `web` start. All services use `restart: unless-stopped`. Operator runbook:
+[OPERATOR_HANDOFF.md](OPERATOR_HANDOFF.md).
+
 ## Production checklist
 - TLS in front of `web` (e.g. Caddy/Traefik/managed load balancer). The PWA camera API requires HTTPS.
 - `MC_ENV=production`, strong `MC_SECRET_KEY`, strong `POSTGRES_PASSWORD`, Redis password and no public Redis/Postgres ports.

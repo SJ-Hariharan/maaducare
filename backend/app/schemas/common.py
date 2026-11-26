@@ -83,6 +83,11 @@ class UserPatch(BaseModel):
     preferred_language: Literal["ta", "en"] | None = None
 
 
+class PasswordChangeIn(BaseModel):
+    current_password: str
+    new_password: str = Field(min_length=8, max_length=128)
+
+
 class ConsentIn(BaseModel):
     purpose: ConsentPurpose
     granted: bool
@@ -128,6 +133,7 @@ class GrantIn(BaseModel):
     can_view_health: bool = False
     can_view_media: bool = False
     can_review_insurance: bool = False
+    can_add_health_records: bool = False
 
 
 class GrantOut(ORM):
@@ -137,6 +143,7 @@ class GrantOut(ORM):
     can_view_health: bool
     can_view_media: bool
     can_review_insurance: bool
+    can_add_health_records: bool
     granted_at: datetime
     revoked_at: datetime | None
 
@@ -227,6 +234,8 @@ class AnimalOut(ORM):
     profile_photo_url: str | None = None
     latest_triage_level: str | None = None
     open_flag_count: int = 0
+    # Whether the *requesting* user may add health records (observations, vet records, BCS, recordings).
+    viewer_can_add_health: bool = False
 
 
 class TimelineOut(ORM):

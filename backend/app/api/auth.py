@@ -11,9 +11,10 @@ from app.core import audit
 from app.core.db import get_db
 from app.core.deps import get_current_user
 from app.core.security import create_access_token, hash_password, verify_password
-from app.models import Consent, User
+from app.models import Consent, MediaAsset, RecordingSession, User
 from app.models.enums import ConsentPurpose, Role
-from app.schemas.common import ConsentIn, ConsentOut, LoginIn, RegisterIn, TokenOut, UserOut, UserPatch
+from app.schemas.common import (ConsentIn, ConsentOut, LoginIn, PasswordChangeIn, RegisterIn, TokenOut, UserOut,
+                                UserPatch)
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 NOTICE_VERSION = "2026-11-v1"
@@ -25,12 +26,30 @@ MAX_ATTEMPTS, WINDOW_S = 8, 300
 _DUMMY_HASH = hash_password("not-a-real-password-placeholder")
 
 
-def _rate_limited(key: str) -> bool:
+MAX_ATTEMPTS_PER_PHONE = 20  # across all client addresses: limits credential stuffing on one account
+_MAX_KEYS = 50_000
+
+
+def _rate_limited(key: str, limit: int = MAX_ATTEMPTS) -> bool:
     now = time.monotonic()
-    q = _attempts[key]
+    q = _attempts.get(key)  # .get(): checking must not create entries
+    if q is None:
+        return False
     while q and now - q[0] > WINDOW_S:
         q.popleft()
-    return len(q) >= MAX_ATTEMPTS
+    if not q:
+        _attempts.pop(key, None)
+        return False
+    return len(q) >= limit
+
+
+def _record_failure(*keys: str) -> None:
+    if len(_attempts) > _MAX_KEYS:  # bound memory: drop entries whose window has passed
+        now = time.monotonic()
+        for k in [k for k, q in _attempts.items() if not q or now - q[-1] > WINDOW_S]:
+            _attempts.pop(k, None)
+    for k in keys:
+        _attempts[k].append(time.monotonic())
 
 
 @router.post("/register", response_model=TokenOut, status_code=201)
@@ -51,22 +70,23 @@ def register(body: RegisterIn, db: Session = Depends(get_db)):
                  details={"consents": {"research_use": body.consent_research_use, "location": body.consent_location}})
     db.commit()
     db.refresh(user)
-    return TokenOut(access_token=create_access_token(user.id, user.role.value), user=UserOut.model_validate(user))
+    return TokenOut(access_token=create_access_token(user.id, user.role.value, user.token_version), user=UserOut.model_validate(user))
 
 
 @router.post("/login", response_model=TokenOut)
 def login(body: LoginIn, request: Request, db: Session = Depends(get_db)):
     phone = body.phone.replace(" ", "").replace("-", "")
     key = f"{phone}|{request.client.host if request.client else '-'}"
-    if _rate_limited(key):
+    phone_key = f"phone|{phone}"
+    if _rate_limited(key) or _rate_limited(phone_key, MAX_ATTEMPTS_PER_PHONE):
         raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "too_many_attempts")
     user = db.execute(sa.select(User).where(User.phone == phone)).scalar()
     ok = verify_password(body.password, user.password_hash if user else _DUMMY_HASH)  # same Argon2 cost either way
     if user is None or not user.is_active or not ok:
-        _attempts[key].append(time.monotonic())
+        _record_failure(key, phone_key)
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid_credentials")
     _attempts.pop(key, None)
-    return TokenOut(access_token=create_access_token(user.id, user.role.value), user=UserOut.model_validate(user))
+    return TokenOut(access_token=create_access_token(user.id, user.role.value, user.token_version), user=UserOut.model_validate(user))
 
 
 @router.get("/me", response_model=UserOut)
@@ -99,8 +119,19 @@ def set_consent(body: ConsentIn, user: User = Depends(get_current_user), db: Ses
         raise HTTPException(422, "withdraw_storage_consent_via_erasure_request")
     c = Consent(user_id=user.id, purpose=body.purpose, granted=body.granted, notice_version=NOTICE_VERSION)
     db.add(c)
-    audit.record(db, action="consent.change", entity_type="user", entity_id=user.id, actor=user,
-                 details={"purpose": body.purpose.value, "granted": body.granted})
+    details: dict = {"purpose": body.purpose.value, "granted": body.granted}
+    if body.purpose == ConsentPurpose.research_use and not body.granted:
+        # Withdrawal applies to everything already submitted, not just future recordings.
+        res = db.execute(sa.update(RecordingSession).where(
+            RecordingSession.created_by_id == user.id, RecordingSession.consent_research.is_(True))
+            .values(consent_research=False))
+        details["recordings_withdrawn_from_research"] = res.rowcount
+    if body.purpose == ConsentPurpose.location and not body.granted:
+        res = db.execute(sa.update(MediaAsset).where(
+            MediaAsset.uploaded_by_id == user.id, MediaAsset.latitude.is_not(None))
+            .values(latitude=None, longitude=None))
+        details["media_locations_cleared"] = res.rowcount
+    audit.record(db, action="consent.change", entity_type="user", entity_id=user.id, actor=user, details=details)
     db.commit()
     db.refresh(c)
     return c
@@ -115,6 +146,28 @@ def erasure_request(user: User = Depends(get_current_user), db: Session = Depend
 
     for admin_id in db.execute(sa.select(User.id).where(User.role == Role.platform_admin)).scalars():
         events.notify(db, admin_id, kind="erasure_request", title="notif.erasure_request",
-                      params={"user": user.full_name, "phone": user.phone})
+                      params={"user_id": str(user.id)})  # no phone/name copied into notifications
     db.commit()
     return {"status": "received"}
+
+
+@router.post("/me/password", response_model=TokenOut)
+def change_password(body: PasswordChangeIn, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """Changes the password and signs out every other device (older tokens stop working)."""
+    if not verify_password(body.current_password, user.password_hash):
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "wrong_current_password")
+    user.password_hash = hash_password(body.new_password)
+    user.token_version += 1
+    audit.record(db, action="user.password_change", entity_type="user", entity_id=user.id, actor=user)
+    db.commit()
+    db.refresh(user)
+    return TokenOut(access_token=create_access_token(user.id, user.role.value, user.token_version),
+                    user=UserOut.model_validate(user))
+
+
+@router.post("/me/sign-out-everywhere", status_code=204)
+def sign_out_everywhere(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """For a lost or shared phone: every issued token, including this one, stops working."""
+    user.token_version += 1
+    audit.record(db, action="user.sign_out_everywhere", entity_type="user", entity_id=user.id, actor=user)
+    db.commit()

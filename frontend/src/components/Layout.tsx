@@ -5,7 +5,7 @@ import {
 } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import { Link, NavLink, Outlet } from 'react-router-dom'
-import { api } from '../api/client'
+import { api, connectivity } from '../api/client'
 import { useAuth } from '../lib/auth'
 import { useI18n } from '../i18n'
 
@@ -16,9 +16,13 @@ function useOnline() {
     const off = () => setOnline(false)
     window.addEventListener('online', on)
     window.addEventListener('offline', off)
+    connectivity.addEventListener('online', on) // a request reached the server
+    connectivity.addEventListener('offline', off)
     return () => {
       window.removeEventListener('online', on)
       window.removeEventListener('offline', off)
+      connectivity.removeEventListener('online', on)
+      connectivity.removeEventListener('offline', off)
     }
   }, [])
   return online
@@ -36,7 +40,7 @@ export function OfflineBanner() {
   const online = useOnline()
   const { t } = useI18n()
   if (online) return null
-  return <div className="bg-turmeric-100 px-4 py-2 text-center text-sm text-turmeric-700">{t('common.offline')}</div>
+  return <div role="status" className="bg-turmeric-100 px-4 py-2 text-center text-sm text-turmeric-700">{t('common.offline')}</div>
 }
 
 export function FarmerLayout() {
@@ -97,7 +101,7 @@ export function FarmerLayout() {
 
 export function StaffLayout() {
   const { t } = useI18n()
-  const { user, logout } = useAuth()
+  const { user, signOut } = useAuth()
   const [open, setOpen] = useState(false)
   const role = user?.role
   const links: { to: string; icon: typeof Home; label: string; show: boolean }[] = [
@@ -126,7 +130,7 @@ export function StaffLayout() {
             </NavLink>
           ))}
         </nav>
-        <button onClick={logout} className="mt-8 flex items-center gap-2 px-3 text-sm text-muted"><LogOut className="size-4" />{t('auth.logout')}</button>
+        <button onClick={() => void signOut()} className="mt-8 flex min-h-11 items-center gap-2 px-3 text-sm text-muted"><LogOut className="size-4" />{t('auth.logout')}</button>
       </aside>
       <div className="min-w-0 flex-1">
         <OfflineBanner />

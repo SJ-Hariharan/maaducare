@@ -28,6 +28,7 @@ export interface Animal {
   status: 'active' | 'sold' | 'deceased' | 'transferred'; notes: string | null; is_demo: boolean
   identifiers: Identifier[]; profile_photo_url: string | null; latest_triage_level: TriageLevel | null
   open_flag_count: number
+  viewer_can_add_health: boolean
 }
 export interface Triage {
   id: string; level: TriageLevel; engine_version: string
@@ -116,7 +117,7 @@ export interface Notification {
 }
 export interface Grant {
   id: string; organisation: Org; can_view_profile: boolean; can_view_health: boolean; can_view_media: boolean
-  can_review_insurance: boolean; granted_at: string; revoked_at: string | null
+  can_review_insurance: boolean; can_add_health_records: boolean; granted_at: string; revoked_at: string | null
 }
 export const ACTIVE_STATES: RecordingStatus[] = ['PENDING', 'UPLOADING', 'QUEUED', 'PROCESSING', 'RETRYABLE']
 export interface VetRecordInput {

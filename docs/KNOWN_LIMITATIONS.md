@@ -22,7 +22,11 @@
 - Uploads do not continue while the app is closed; drafts live in IndexedDB, which the browser may evict under storage pressure. The app does not promise background delivery.
 - Offline: the app shell and recently viewed API GETs are cached; creating records requires a connection (recording drafts are kept locally).
 - iOS: HEIC photos are rejected with guidance (set camera to "Most compatible"); in-app recording depends on Safari's MediaRecorder (iOS 14.3+). Live camera was not testable in our development browser; native-camera and gallery fallbacks are always offered.
-- Docker Compose configuration validates but a full `docker compose up` has not been run on the team machine (Docker daemon unavailable during development).
+- Docker Compose has been run end to end on one development Mac only (latest: 2026-11-26 with the current code); it is a local/demo topology without TLS, backups or secrets management.
+- Existing view-only health grants no longer allow vets to write records after the 2026-11-26 migration; farmers must tick "Vet may add health records" where they want that (fail-closed by design).
+- No password reset without an administrator; no farm-member management screen (memberships can only be created by an administrator).
+- The staff screens changed on 2026-11-26 were checked by typecheck, build and API tests, not by a manual browser walkthrough.
 - No SMS/WhatsApp notifications (provider costs); in-app notifications only.
 - Weather: Open-Meteo free tier is non-commercial; production use by a company requires a paid plan or another licensed source.
-- Erasure requests are recorded and routed to an administrator; the deletion procedure is manual.
+- Erasure requests are recorded and routed to an administrator; the deletion procedure is manual and no retention schedule is automated.
+- See docs/PILOT_VALIDATION.md for the external validation still required before any pilot.
