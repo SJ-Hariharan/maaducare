@@ -6,6 +6,11 @@ migration added `analysis_results.processing_job_id`, the `client_ref` unique co
 `RESTRICT` change on `evidence_items.case_id` and `review_actions.case_id`, and removed the foreign keys on
 `audit_events`.
 
+The latest migration is `242f068826f6` (file `20261127_242f068826f6_privacy_requests_legal_holds_media_.py`,
+revises `8576b0b7bfca`). It is additive: it creates the `privacy_requests` and `legal_holds` tables and adds
+`media_assets.purged_at` and `media_assets.derived`. No existing rows are rewritten. Downgrading drops the two
+tables, so export them first if they hold real requests.
+
 ## Conventions
 
 - **Primary keys.** UUIDs (`uuid4`) on every table except `audit_events`, which uses an auto-incrementing `seq`.
@@ -23,9 +28,11 @@ migration added `analysis_results.processing_job_id`, the `client_ref` unique co
   `ON DELETE` clause was given, so the database default applies and a delete of the referenced row fails while
   rows still point to it.
 - **Naming.** Constraint names follow the convention in `backend/app/core/db.py` (`ix_`, `uq_`, `ck_`, `fk_`, `pk_`).
-- **Hard deletion.** The API never hard-deletes farmer, animal, case or media records. Deletions are soft
-  (`media_assets.deleted_at`) or are revocations (`revoked_at`). Erasure requests are recorded and then completed
-  manually.
+- **Hard deletion.** The API never hard-deletes farmer, animal, case, media or user records. Deletions are soft
+  (`media_assets.deleted_at`) or are revocations (`revoked_at`). Operator-run erasure
+  (`POST /api/v1/admin/privacy/requests/{id}/erase`) is the only path that removes personal rows, and only some of
+  them (notifications, animal identifiers, weather cache). Everything else is anonymised in place. See
+  [Erasure and tombstones](#erasure-and-tombstones).
 
 ## Entity relationship diagram
 
@@ -77,6 +84,9 @@ erDiagram
     users ||--o{ media_assets : "uploaded_by_id (NO ACTION)"
     users ||--o{ evidence_items : "added_by_id (NO ACTION)"
     users ||--o{ review_actions : "actor_id (NO ACTION)"
+    users ||--o{ privacy_requests : "user_id (RESTRICT)"
+    users |o--o{ privacy_requests : "handled_by_id (NO ACTION)"
+    users ||--o{ legal_holds : "created_by_id (NO ACTION)"
 ```
 
 ## Identity, organisations and access
@@ -101,9 +111,11 @@ erDiagram
   password change / sign-out-everywhere to revoke tokens), `is_demo`, timestamps.
 - **Foreign keys.** `organisation_id` references `organisations.id`, **ON DELETE SET NULL**.
 - **Indexes and constraints.** Unique on `phone`. Index on `organisation_id`.
-- **Retention.** Deactivation (`is_active = false`) is how accounts are disabled. Account erasure is manual. Rows that
-  other records reference (animal identifiers, case reviews, audit `actor_id`s) must keep the user row, so
-  `users` is not cascaded from those tables.
+- **Retention.** Deactivation (`is_active = false`) is how accounts are disabled. Account erasure is run by staff and
+  anonymises the row rather than deleting it: `full_name` becomes `[erased]`, `phone` becomes `erased-<random hex>`,
+  the password hash becomes an unusable random value, `is_active` is set to false and `token_version` is incremented.
+  Rows that other records reference (animal identifiers, case reviews, audit `actor_id`s, privacy requests) keep the
+  user row, so `users` is not cascaded from those tables. Skipped entirely when the user is under a legal hold.
 
 ### consents
 
@@ -115,8 +127,10 @@ erDiagram
 - **Foreign keys.** `user_id` references `users.id`, **ON DELETE CASCADE**.
 - **Indexes and constraints.** Index on `user_id`. No uniqueness across purposes, so history accumulates.
 - **Retention.** **Append-only history.** The API only inserts rows. A withdrawal is a new row with `granted = false`.
-  Storage consent cannot be withdrawn through this endpoint. It goes through the erasure request. The `CASCADE` on user
-  deletion is the only path that removes these rows.
+  Storage consent cannot be withdrawn through this endpoint. It goes through the erasure request. Erasure keeps these
+  rows as the record of what was agreed (`consent_rows_retained` in the erasure report); the retention period is for
+  the operator and counsel to confirm. The `CASCADE` on user deletion is not reached in normal operation, because
+  users are anonymised, not deleted.
 
 ### farms
 
@@ -298,7 +312,13 @@ erDiagram
   `stored`, `rejected`), `rejection_reason`, `sha256` (64), `phash` (16, 64-bit perceptual hash in hex),
   `duration_s`, `width`, `height`, `media_info` (JSON ffprobe summary), `client_captured_at`, `capture_source`
   (`camera` or `gallery`), `latitude` and `longitude` (only when the farmer shares location for this capture),
-  `stored_at`, `deleted_at`, timestamps.
+  `stored_at`, `deleted_at`, `purged_at`, `derived`, timestamps.
+- **`purged_at`** (timestamptz, nullable). Set once the original and every derived object are gone from storage. A
+  row with `deleted_at` set and `purged_at` NULL has a purge pending. The worker sweeper retries those every minute
+  (`app/services/storage_ops.py`). Rows soft-deleted before this column existed keep `purged_at` NULL, so the
+  sweeper re-checks them once.
+- **`derived`** (JSON, nullable). The derived variants written by processing, such as `["thumb", "preview"]`. Stored
+  under `derived/{asset_id}/`. NULL for rows processed before 2026-11-27.
 - **Foreign keys.** `farm_id` references `farms.id` and `recording_id` references `recording_sessions.id`, both
   **ON DELETE RESTRICT**. `animal_id` references `animals.id`, **ON DELETE RESTRICT**. `uploaded_by_id` references
   `users.id`, **NO ACTION**.
@@ -434,7 +454,64 @@ erDiagram
   `link` (255), `read_at`, `created_at`.
 - **Foreign keys.** `user_id` references `users.id`, **ON DELETE CASCADE**.
 - **Indexes and constraints.** Composite index `(user_id, created_at)`.
-- **Retention.** Personal to the user and removed with the account. Only the 100 newest are returned by the API.
+- **Retention.** Personal to the user. Erasure deletes all of a user's notifications. Only the 100 newest are returned by the API.
+
+## Privacy operations
+
+### privacy_requests
+
+- **Purpose.** A data principal's request (access, correction, erasure, grievance, consent question, other) and its
+  handling status. It is the trackable record; staff decide the outcome.
+- **Key columns.** `id`, `user_id`, `kind` (enum `privacy_request_kind`: `access`, `correction`, `erasure`,
+  `grievance`, `consent`, `other`), `status` (enum `privacy_request_status`: `received`, `in_progress`,
+  `waiting_for_requester`, `on_hold`, `completed`, `rejected`; default `received`), `details` (text, the requester's own
+  words, max 2000 characters at the API, cleared by erasure), `response_note` (text, shown to the requester; required
+  when rejecting), `due_at` (timestamptz, not null), `handled_by_id`, `completed_at`, `erasure_report` (JSON, counts
+  only, no personal data), `created_at`, `updated_at`.
+- **Foreign keys.** `user_id` references `users.id`, **ON DELETE RESTRICT**. `handled_by_id` references `users.id`,
+  **NO ACTION**.
+- **Indexes and constraints.** Indexes on `user_id` and `status`. Enum columns are `VARCHAR(32)` with a CHECK
+  constraint.
+- **Retention.** The row is kept as the record of the request and of how it was handled. Erasure clears `details`
+  and does not delete the row. `RESTRICT` is safe because users are never hard-deleted.
+- **Limits.** A user may have at most 10 open requests (`received`, `in_progress`, `waiting_for_requester`,
+  `on_hold`). Enforced in the API (429 `too_many_open_requests`).
+
+### legal_holds
+
+- **Purpose.** Prevents erasure of the records in its scope until it is released. The legal basis is an operator and
+  counsel decision (`docs/PRIVACY_OPERATIONS.md`). The table only records it.
+- **Key columns.** `id`, `scope` (enum `legal_hold_scope`: `user`, `farm`, `animal`, `insurance_case`), `scope_id`
+  (UUID, the ID of the scoped record), `reason` (VARCHAR 300, must not contain personal data), `reference` (VARCHAR 120,
+  for example a counsel or claim reference), `created_by_id`, `created_at` (server default now), `released_at`,
+  `released_by_id`.
+- **Foreign keys.** `created_by_id` and `released_by_id` reference `users.id`, **NO ACTION**. `scope_id` is polymorphic
+  and has **no** foreign key, so a hold can name a record that is later removed. Erasure checks that the target exists
+  when the hold is placed (404 `hold_target_not_found` otherwise).
+- **Indexes and constraints.** Index on `scope_id`. The table has no `updated_at`.
+- **Retention.** Holds are released, never deleted. A released hold stays as history and has no effect.
+
+### Erasure and tombstones
+
+Erasure is executed by staff with `POST /api/v1/admin/privacy/requests/{id}/erase`. It is implemented in
+`backend/app/services/privacy.py` (`erase_user`). It does not hard-delete the structural rows, so foreign keys, the
+audit chain and other people's records stay valid. Each step is skipped and counted when it is under a legal hold or
+when the record is insurance evidence.
+
+| Record | What erasure does |
+|---|---|
+| Media (`media_assets`) | `deleted_at` is set, `phash`, `sha256`, `latitude`, `longitude`, `original_filename` and `media_info` are cleared, and `derived` is emptied. The original and derived objects are removed from storage after the database commit. `purged_at` is set when nothing remains. Rows referenced by `evidence_items` are kept (`media_retained_evidence`). |
+| Animals | `name`, `notes` and `profile_media_id` are cleared. Identifiers (`animal_identifiers`) are deleted. Observation `notes`, vet record `vet_name`, `findings` and `treatment`, and body-condition `note` are cleared. The row is kept. |
+| Farms | `name` becomes `[erased]`; `village`, `district`, `state`, `latitude` and `longitude` are cleared. Active grants are revoked. Weather observations and their alerts are deleted. Recording `client_ref` values for the farm are cleared. |
+| Notifications | All rows for the user are deleted. |
+| Privacy requests | The requester's `details` are cleared. Rows are kept. |
+| Account (`users`) | Anonymised as described under `users`. Skipped under a user-scope hold. |
+| Consents | Kept. |
+
+Every executed erasure writes an audit row (`privacy.erasure_executed`, counts only) and an entry in the erasure
+ledger. The ledger is `ledger/erasures/<request_id>.json` in object storage, and holds only UUIDs, the completion
+flag and a timestamp. After a backup is restored, `python -m app.cli reapply-erasures` replays the ledger, so a
+restore cannot bring erased data back. Audit rows themselves are never edited.
 
 ## Audit log
 
@@ -442,6 +519,8 @@ erDiagram
 
 - **Purpose.** A tamper-evident log of security- and privacy-relevant actions: logins are not included, but
   registrations, consent changes, grants, media access, case views and exports, job requeues, and similar actions are.
+  Privacy operations (`privacy.*`), platform-admin reads (`admin.read`, `admin.media_read`) and erasure executions
+  (`privacy.erasure_executed`, with counts only) are included too.
 - **Key columns.** `seq` (primary key, auto-increment; `BIGINT`, or `INTEGER` on SQLite), `occurred_at` (indexed),
   `actor_id` (UUID, no foreign key), `actor_role` (20), `action` (60, indexed, for example `case.view`,
   `grant.create`, `media.stored`), `entity_type` (40), `entity_id` (40, indexed, a string so any ID type fits), `farm_id`

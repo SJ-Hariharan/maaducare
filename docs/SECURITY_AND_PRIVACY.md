@@ -1,50 +1,51 @@
 # Security and privacy
 
-This describes what is implemented, what it protects against, and what remains open. It is **not** a legal
-compliance certificate; a qualified review against the DPDP Act 2023 and DPDP Rules 2025 is still required.
+What is implemented, what it protects against, and what remains open. This is **not** a legal compliance
+certificate, an ASVS certification or a penetration-test report. Threat model: THREAT_MODEL.md. Requirement
+status and ASVS 5.0.0 L2 mapping: PRODUCTION_READINESS.md. Legal sources and decisions: PRIVACY_OPERATIONS.md.
 
 ## Implemented controls
 | Control | Implementation |
 |---|---|
-| Passwords | Argon2id (`argon2-cffi`); unknown-user logins still run a hash (timing); per-process rate limits: 8 failures / 5 min per phone+IP and 20 / 5 min per phone from any address; limiter memory is bounded. Password change requires the current password |
-| Sessions | HS256 JWT (12 h), `exp`/`sub` required, algorithm pinned. Tokens carry a `ver` claim checked against `users.token_version`: a password change or "Sign out everywhere" revokes every earlier token. Logout clears the client's cached API data; unsent recordings are kept per account and never shown to another account on a shared phone |
-| Fail-closed config | `MC_ENV` defaults to `production`, which refuses to start without `MC_SECRET_KEY` |
-| Authorisation | Farm-level checks on every route (`core/deps.py`). Institutions see a farm only through a farmer-created `FarmAccessGrant`, intersected with a role ceiling (vet: profile/health/media; insurer: profile/media/insurance; co-op: profile/health/environment). Writing health records needs a separate `can_add_health_records` flag in addition to `can_view_health`. Only the farm owner can change sharing or farm details. Uploads re-check farm access on every chunk, so a revoked grant stops an in-progress staff upload. Inaccessible ⇒ **404** to avoid ID probing |
-| Cross-tenant leakage | Flag details naming another farm's animal/asset/case are stripped for callers without access to that farm |
-| Uploads | Declared type/size checked at slot creation; chunk bodies streamed and capped (4 MiB); offsets must be contiguous; magic-byte sniffing (client MIME ignored); photos fully decoded (OpenCV) and limited to 50 MP; ffprobe duration/resolution limits; per-user cap of 20 unfinished uploads; abandoned partial uploads purged after 48 h; row locks serialise chunk/complete |
-| Storage | Server-generated keys (never client filenames), path-traversal guard, files `0600`, no public URL; derivatives separate from originals |
-| Media delivery | HMAC-signed URL bound to asset, user, variant and expiry (10 min); access re-checked on each request; `nosniff`, `no-referrer`, `DENY` framing headers |
-| Retention | Media attached to an insurance case cannot be deleted (retention hold). Farmer deletions are soft-recorded, bytes removed after commit |
-| Audit | Append-only hash chain (`audit_events`) for registrations, consents, grants, animal changes, body-condition scores, password changes and sign-outs, media storage/deletion, recordings, case actions, flag resolutions, staff case views and exports. Erasure-request notifications refer to the account id only. `GET /admin/audit/verify` recomputes the chain |
-| Consent | Required storage consent at registration and per recording; optional research-use and location consents; append-only consent history; per-recording research flag. **Withdrawal is enforced:** withdrawing research use clears the research flag on all earlier recordings; withdrawing location clears stored capture coordinates, and capture coordinates are only stored while location consent is granted |
-| Insurance evidence integrity | Evidence cannot be added to a decided case (verified / not verified / closed), through either the case evidence endpoint or a recording submitted later; the reviewer must reopen the case first |
-| Data minimisation | Farm coordinates rounded to ~1 km; capture location only when explicitly shared; no media sent to external services |
+| Configuration | `MC_ENV` defaults to production, which refuses to start on any unsafe setting (weak/missing secrets, default DB password, DB without TLS mode unless explicitly private, Redis without password, wildcard or http CORS, wildcard proxies, local storage, in-process media parsing, free/demo weather, API docs on, missing fiduciary/grievance contact or unapproved notice). Secrets can be injected as files (`MC_*_FILE`) |
+| Passwords | Argon2id; unknown-user logins still hash (timing); failed-login limits per phone+client (8/5 min) and per phone (20/5 min), **shared through Redis** across API instances (hashed keys; per-process fallback if Redis is down); registration limit per client IP; password-change attempts limited; current password required |
+| Sessions | HS256 JWT (12 h), algorithm pinned, `exp`/`sub` required, `ver` claim checked against `users.token_version` (password change, sign-out-everywhere, erasure and the operator `revoke-sessions` command revoke all tokens); previous key accepted during rotation |
+| Client address | `X-Forwarded-For` honoured only from `MC_TRUSTED_PROXIES` (right-most untrusted hop); uvicorn proxy headers off |
+| Authorisation | Farm-level checks on every route (`core/deps.py`); institutional access only via farmer-created grants ∩ role ceiling; separate health-write scope; owner-only sharing/farm edits; staff cannot write farm data; uploads re-check access per chunk; inaccessible ⇒ 404 |
+| Cross-tenant leakage | Flag details naming another farm's records stripped for callers without access |
+| Uploads | Declared type/size at slot creation; streamed 4 MiB chunk cap; contiguous offsets; per-user open-upload cap; abandoned parts purged after 48 h; **API checks magic bytes only — it never parses media** |
+| Media parsing boundary | ffprobe/ffmpeg/OpenCV (and the optional detector) run only in the media sandbox: `python -I` child with an empty environment, rlimits (CPU, address space on Linux, file size, open files, no core), wall-clock kill, `file`-only protocol and forced demuxer; production uses a separate container with no network, no secrets, read-only root, no capabilities, no-new-privileges and CPU/memory/PID limits. The worker size-checks the returned JSON/thumbnail/preview and never decodes them |
+| Storage | Server-generated keys; local files `0600`; S3 adapter writes with SSE (`AES256` or KMS) to a private bucket; bucket policy/lifecycle examples in `deploy/s3/` |
+| Media delivery | HMAC link bound to asset, user, variant and expiry (≤ 10 min, far-future expiries rejected); access re-checked per request; bytes streamed by the API with range support — no bucket URLs ever reach clients |
+| Deletion consistency | `deleted_at` committed first, bytes removed after; `purged_at` only when original + derivatives are gone; sweeper retries; `storage-reconcile` reports drift |
+| Privacy operations | Tracked requests (access, correction, erasure, grievance, consent, other); self-service data export; operator-executed erasure with legal holds, insurance-evidence retention, tombstones and an erasure ledger re-applied after restores |
+| Audit | Append-only hash chain for state changes, consents, grants, case views/exports, privacy actions, **every platform-admin read (`admin.read`) and media read (`admin.media_read`)**; `GET /admin/audit/verify`; `audit-anchor` export for external WORM storage |
+| Headers | API: strict CSP, `nosniff`, `no-referrer`, `DENY`, CORP, Permissions-Policy, `Cache-Control: no-store`, request id. App shell (nginx): CSP (`script-src 'self'`), Permissions-Policy (camera/mic/geolocation self only), COOP. Edge: HSTS |
+| Logging | JSON logs without query strings, bodies or headers; redaction of tokens, signatures, passwords, connection strings and mobile numbers; URL-logging libraries silenced |
+| Backups | AES-256-GCM chunked encryption, key held outside backups; verified isolated restore |
+| Containers | Non-root images pinned by digest; production services read-only with all capabilities dropped; only the TLS edge publishes ports; DB/Redis on an internal network |
+| Supply chain | Hash-pinned Python lockfiles; CI with pip-audit, npm audit (critical), trivy fs/image, SBOM, secret scan |
+| Consent | Itemised notice with purposes and version (Tamil/English), shown as a draft until counsel approves; optional consents withdrawable with effect on earlier data |
+| Data minimisation | Farm location rounded (~1 km); capture location only with consent; no media to external services; IDs instead of phone numbers in notifications; requester free text never copied to the audit log |
 
-## What the audit hash chain does and does not provide
-It **detects** modification or deletion of any audit row by anyone who cannot also recompute every later hash.
-It does **not** prevent a database superuser from rewriting the entire chain. Mitigation (not yet automated):
-periodically export the head hash to an external, write-once location (e.g. a signed email to the co-operative).
-It is therefore "tamper-evident under stated assumptions", not tamper-proof.
+## The audit hash chain
+It **detects** modification or deletion of audit rows by anyone who cannot also recompute every later hash.
+It does **not** prevent a database superuser from rewriting the whole chain; daily external anchoring of the
+head (OPERATIONS.md §5) limits undetected rewriting to the time since the last anchor. Tamper-evident under
+these assumptions, not tamper-proof.
 
 ## Known open risks (prioritised)
-1. ffprobe/ffmpeg parse untrusted media; ffprobe runs inside the API process (bounded by timeout, not by rlimits/sandbox). Move to a sandboxed worker for production.
-2. Rate limiting is in-process; multi-instance deployments need Redis-backed limits. Behind a reverse proxy the client address is the proxy's unless uvicorn is told to trust it (`--proxy-headers` with `--forwarded-allow-ips`); the per-phone limit still applies. Registration reveals whether a phone is registered (409). There is no password-reset path without an administrator (no SMS OTP).
-2a. Platform-admin read access to farms is not individually audited for every read (case views and exports are).
-3. Same key signs JWTs and media URLs; rotate by redeploy. Media URLs are bearer links for 10 min.
-4. RQ pickles job arguments; Redis must not be reachable from untrusted networks (compose keeps it internal) and should have a password in production.
-5. No malware scanning of uploads; no OTP phone verification (would add SMS cost).
-6. Erasure requests notify the platform admin; the deletion itself is a manual, documented procedure.
-7. The Tamil text and consent notices have not been reviewed by a lawyer or native-speaking extension worker.
-
-## India DPDP Act 2023 / Rules 2025 — working notes (to be verified by a professional)
-Research notes (secondary sources, Nov 2025–2026): Rules notified November 2025 with phased commencement; most data-fiduciary
-obligations (notice, security safeguards, breach intimation, data-principal rights, erasure) reportedly apply ~18 months later.
-Design responses already in place: itemised plain-language consent at sign-up (Tamil/English), withdrawal of optional consents
-in Settings, purpose-specific research consent, erasure request path, audit of access, minimised location. Still needed: a
-named grievance officer and contact, breach-response runbook (reportedly 72-hour detailed report), retention schedule
-with automatic erasure after purpose ends, verifiable parental consent handling if minors register, and a DPIA.
+1. Parser vulnerabilities: the image carries ffmpeg/OpenCV libraries with 352 HIGH/CRITICAL CVEs that have no Debian fix (trivy, 2026-11-27). They are reachable only inside the media sandbox; a sandbox compromise could falsify quality metrics/pHash or tamper with other jobs in the spool, but has no network or secrets.
+2. No malware scanning of uploads (file-type checks are not malware scanning).
+3. Tokens are stored in `localStorage`; offline drafts and cached reads live in browser storage by design (cleared on logout).
+4. RQ deserialises job payloads from Redis: Redis write access equals code execution in the worker (Redis is internal and password-protected).
+5. Single VM: DB/Redis traffic is unencrypted on the private network; managed services must use TLS.
+6. No breached-password check, no MFA, phone numbers not verified, no self-service account recovery (needs a channel/cost/consent decision).
+7. Known npm advisories in react-router 6 and zod 3 (fixes require major upgrades).
+8. Production topology not yet rehearsed against a real bucket, domain and log store; no penetration test.
+9. Legal inputs missing: fiduciary, grievance contact, approved notice, retention schedule, minors policy (PRIVACY_OPERATIONS.md §5).
 
 ## Livestock identity
 Pashu Aadhaar (12-digit NDLM ear-tag UID) is stored exactly as entered with `source` and `verification_status`.
-No public third-party API to Bharat Pashudhan/NDLM was found; the app does not claim any government verification.
-"Verified" means an authorised vet/field officer attested that they read the tag on the animal.
+No public third-party API to Bharat Pashudhan/NDLM was found; the app does not claim any government
+verification. "Verified" means an authorised vet/field officer attested that they read the tag on the animal.

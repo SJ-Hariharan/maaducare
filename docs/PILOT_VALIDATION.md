@@ -1,6 +1,7 @@
 # Pilot validation checklist
 
-Nothing in this file has been carried out yet. Each section says what evidence or decision is needed, who must
+Nothing in sections A–G has been carried out yet (status re-checked 2026-11-27). Engineering readiness is
+tracked in PRODUCTION_READINESS.md. Each section says what evidence or decision is needed, who must
 provide it, and how the software supports it. A **controlled, supervised pilot** should not start until sections
 A–F are signed off; section G is needed before any production or commercial use.
 
@@ -44,7 +45,8 @@ Needed: written sign-off or a list of required changes for
 Decision to record: "approved for supervised pilot as written" or the change list.
 
 ## E. Language review (native Tamil-speaking agricultural extension worker)
-Needed: review of every string in `frontend/src/i18n/ta.ts` (includes the 2026-11-26 additions), especially consent,
+Needed: review of every string in `frontend/src/i18n/ta.ts` (includes the 2026-11-26 additions and the 97 privacy,
+staff-privacy and processing-outcome strings added on 2026-11-27, which were written by the development team), especially consent,
 privacy, triage advice and error messages, plus a usability walk-through with 3–5 farmers using the Tamil UI.
 The parity test (`npm test`) guarantees every English key has a Tamil entry; it cannot judge wording.
 
@@ -58,11 +60,28 @@ Decisions needed before pilot:
 4. DPIA for the pilot; breach-response runbook with the 72-hour reporting path.
 5. Whether minors may register (currently no age check).
 
+## F2. Field protocols (how to run A–E; record results in progress.md)
+- **Consent first**: written storage (+ optional research) consent before any real animal is recorded; synthetic
+  or team-owned animals for rehearsal. Never use real farmer data in automated tests.
+- **Phones**: per device — model, Android/iOS + browser version, RAM, free storage; run the A-table journey; note
+  failures with screenshots that contain no farmer names, phone numbers or faces.
+- **Weak networks**: record signal bars and a speed-test result per site; measure time to "Received" and
+  automatic retries; also test airplane-mode toggles mid-upload and closing/reopening the app.
+- **Recordings**: label usable/not usable per purpose by a vet or trained officer *before* looking at the app's
+  verdict; keep labels separate from the app database.
+- **Vet review**: walk through all 23 triage rules with example inputs (TEST_PLAN fixtures) and the Tamil and
+  English advice text; record "approved as written" or changes with the reviewer's registration number.
+- **Tamil review**: review strings in context (screens), not only in the file; 3–5 farmer think-aloud sessions.
+- **Privacy rehearsal**: run one access and one erasure request end to end with test accounts, including a legal
+  hold, and a restore drill followed by `reapply-erasures`.
+
 ## G. Production operations (operating organisation)
-Needed before production or commercial use: hosting account, domain and TLS, `MC_SECRET_KEY` and database passwords
-from a secrets manager, Redis password, S3-compatible media storage implementation, nightly backups with a tested
-restore, monitoring of `/api/ready` and failed jobs, log retention, incident-response owner, and a **licensed**
-commercial weather source (the Open-Meteo free tier is non-commercial). See DEPLOYMENT.md.
+Engineering for these now exists (S3 adapter, secrets as files, Redis password + ACL, TLS edge, encrypted backups
+with a verified restore, metrics and alert proposals, licensed weather adapter, incident runbook). Still needed
+from the operator: hosting account and region, domain and TLS, secret manager, real bucket configured per
+`deploy/s3/`, log store with retention/location decision, alert routing and on-call owner, off-host backups and a
+timed restore drill, a weather plan, and a rehearsal of `deploy/compose.prod.yml`. See DEPLOYMENT.md and
+PRODUCTION_READINESS.md.
 
 ## Release level supported by current evidence
-Classroom/demo presentation: **yes**. Controlled supervised pilot: **only after A–F**. Production: **no**.
+Classroom/demo presentation: **yes** (demo-ready). Controlled supervised pilot: **only after A–F**. Production: **no**.

@@ -6,9 +6,12 @@ This document is derived from the FastAPI routers in `backend/app/api/*.py`, the
 
 ## Conventions
 
-- **Base path.** Every router is mounted under `/api/v1`. Two operational endpoints sit outside it:
-  `GET /api/health` (liveness, always `{"status": "ok"}`) and `GET /api/ready` (database and queue checks;
-  returns `ok` or `degraded`).
+- **Base path.** Every router is mounted under `/api/v1`. Three operational endpoints sit outside it:
+  `GET /api/health` (liveness; answers without touching any dependency, `{"status": "ok"}`),
+  `GET /api/ready` (readiness; checks `database`, `queue` and `storage`, each `ok` or `error`; returns 200 with
+  `"status": "ok"` when all pass and **503** with `"status": "degraded"` otherwise), and
+  `GET /api/internal/metrics` (Prometheus text; needs `Authorization: Bearer <MC_METRICS_TOKEN>`; returns 404
+  when the token is unset or does not match). See [ARCHITECTURE.md](ARCHITECTURE.md#observability).
 - **Authentication.** Send `Authorization: Bearer <jwt>`. The token is an HS256 JWT issued by
   `POST /auth/login` or `POST /auth/register`, valid for 12 hours by default (`MC_ACCESS_TOKEN_MINUTES`). Tokens carry a `ver` claim; a password change or
   "sign out everywhere" invalidates all earlier tokens.
@@ -25,6 +28,13 @@ This document is derived from the FastAPI routers in `backend/app/api/*.py`, the
   `/api/v1/media/{id}/content?u=&exp=&v=&sig=`. They work in `<img>` and `<video>` tags, which cannot send a
   Bearer header. They expire after `MC_MEDIA_URL_SECONDS` (600 s). Every fetch re-checks the signer's access, so a
   revoked grant stops working immediately. An expired or forged link returns 403 `invalid_or_expired_link`.
+- **Response headers.** Every response carries `X-Request-ID`, `X-Content-Type-Options: nosniff`,
+  `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer` and a `Content-Security-Policy` that allows no scripts or
+  frames. Responses under `/api/v1` (except media content) send `Cache-Control: no-store`. With `MC_ENV=production`,
+  `/docs` and `/openapi.json` are not served.
+- **Audit of platform-admin reads.** Every successful (status below 400) GET by a platform admin writes an
+  `admin.read` audit row with the route, path parameters and query-parameter names (not values). Media reads are
+  also recorded as `admin.media_read`.
 
 ## Access model
 
@@ -47,6 +57,9 @@ may edit the farm or create/revoke sharing grants (403 `only_farm_owner`).
 `AnimalOut.viewer_can_add_health` tells the client whether the *requesting* user may add health records for that
 animal, so the staff UI shows write actions only when the grant allows them.
 
+Platform admins have no farm write scopes, but they do run the privacy operations (`/admin/privacy/...`,
+`/admin/legal-holds`). Those are not farm scopes and are audited on every action.
+
 In the tables below, "farmer" means owner or member of the farm. "Grant" means the institutional role plus an
 active farm grant with the flag noted.
 
@@ -54,15 +67,15 @@ active farm grant with the flag noted.
 
 | Method | Path | Who may call | Request body | Response | Notes |
 |---|---|---|---|---|---|
-| POST | `/auth/register` | Anyone | `RegisterIn`: `phone` (10 to 13 digits, optional leading +), `full_name` (2-120), `password` (8-128), `preferred_language` (`ta` default, or `en`), `consent_data_storage` (must be true), `consent_research_use`, `consent_location` | 201 `TokenOut` (`access_token`, `token_type`, `user` as `UserOut`) | 422 `consent_data_storage_required`; 409 `phone_already_registered`. Creates a farmer and three consent rows. |
-| POST | `/auth/login` | Anyone | `LoginIn`: `phone`, `password` | 200 `TokenOut` | 401 `invalid_credentials`; 429 `too_many_attempts` (8 failures per phone+client IP, or 20 per phone from any address, in 300 s; held in process memory). |
+| POST | `/auth/register` | Anyone | `RegisterIn`: `phone` (10 to 13 digits, optional leading +), `full_name` (2-120), `password` (8-128), `preferred_language` (`ta` default, or `en`), `consent_data_storage` (must be true), `consent_research_use`, `consent_location` | 201 `TokenOut` (`access_token`, `token_type`, `user` as `UserOut`) | 422 `consent_data_storage_required`; 409 `phone_already_registered`; 429 `too_many_attempts` when one client address exceeds the hourly registration limit (`register_limit_per_ip_hour`, default 20; shared phones and village kiosks may register several farmers). Creates a farmer and three consent rows. |
+| POST | `/auth/login` | Anyone | `LoginIn`: `phone`, `password` | 200 `TokenOut` | 401 `invalid_credentials`; 429 `too_many_attempts` (8 failures per phone+client IP, or 20 per phone from any address, in 300 s). Counters are shared across API instances in Redis (`MC_RATE_LIMIT_BACKEND=redis`, the default); the `memory` backend is per process. Phone numbers and addresses are hashed before they are stored as keys. |
 | GET | `/auth/me` | Any signed-in user | none | `UserOut` (includes `role`, `organisation`, `is_demo`) | |
 | PATCH | `/auth/me` | Any signed-in user | `UserPatch`: `full_name?`, `preferred_language?` | `UserOut` | Role cannot be changed here. |
 | GET | `/auth/me/consents` | Any signed-in user | none | list of `ConsentOut` | Latest row per purpose. |
 | POST | `/auth/me/consents` | Any signed-in user | `ConsentIn`: `purpose`, `granted` | 201 `ConsentOut` | 422 `withdraw_storage_consent_via_erasure_request` (storage consent is withdrawn through erasure). Withdrawing `research_use` sets `consent_research = false` on all of the user's recordings; withdrawing `location` clears stored capture coordinates on the user's media. Capture location is only stored while location consent is granted. Audited as `consent.change` with counts. |
-| POST | `/auth/me/password` | Any signed-in user | `PasswordChangeIn`: `current_password`, `new_password` (8-128) | 200 `TokenOut` (new token) | 400 `wrong_current_password`. Increments `token_version`, so all other sessions stop working. Audited. |
+| POST | `/auth/me/password` | Any signed-in user | `PasswordChangeIn`: `current_password`, `new_password` (8-128) | 200 `TokenOut` (new token) | 400 `wrong_current_password`; 429 `too_many_attempts` after 5 wrong current passwords in 15 minutes (per user, shared across instances). Increments `token_version`, so all other sessions stop working. Audited. |
 | POST | `/auth/me/sign-out-everywhere` | Any signed-in user | none | 204 | Increments `token_version`; every issued token, including the caller's, returns 401 `invalid_token`. For lost or shared phones. Audited. |
-| POST | `/auth/me/erasure-request` | Any signed-in user | none | 202 `{"status": "received"}` | Audited, and notifies every platform admin by account id (no phone/name copied into notifications). Erasure itself is completed manually by the grievance officer. |
+| POST | `/auth/me/erasure-request` | Any signed-in user | none | 202 `{"status": "received", "request_id": "<uuid>"}` | Kept for older app versions. Creates a tracked `PrivacyRequest` of kind `erasure` (same rules as `POST /privacy/requests`, including 429 `too_many_open_requests`). Audited as `user.erasure_requested`. Platform admins are notified by account id only. Erasure is executed by staff after the organisation's identity check (see "Privacy operations" below). |
 
 ## Farms and organisations (`/farms`, `/organisations`)
 
@@ -120,9 +133,9 @@ The chunk, resume and complete endpoints belong to the recording upload flow and
 |---|---|---|---|---|---|
 | PUT | `/media/{asset_id}/chunk?offset=N` | Uploader only (404 `media_not_found` otherwise) | Raw bytes, at most 4 MiB | 200 `MediaOut` | 409 `offset_mismatch:<current>`, `upload_stored`, `upload_rejected`; 413 `chunk_size_invalid` (empty or over 4 MiB), `exceeds_declared_size`. The first chunk moves the recording to `UPLOADING`. |
 | GET | `/media/{asset_id}/upload` | Uploader only | none | 200 `MediaOut` (`bytes_received`) | Resume point. The value is read from disk, not from the database. |
-| POST | `/media/{asset_id}/complete` | Uploader only | none | 200 `MediaOut` (`upload_status` `stored`) | 409 `incomplete_upload:<have>/<declared>`, `upload_rejected`. Rejections are 422 (codes below). Idempotent once stored. |
-| DELETE | `/media/{asset_id}` | Farmer (`write`) | none | 204 | Soft delete (`deleted_at`), then bytes are removed. 409 `retained_as_insurance_evidence` if the file is in any case. 409 `recording_is_being_processed` while queued, processing or retryable. Audited as `media.delete`. |
-| GET | `/media/{asset_id}/content?u=&exp=&v=&sig=` | Holder of a valid signed link (no Bearer header) | none | File, inline, `Cache-Control: private, max-age=300` | `v` is `original`, `preview` (MP4) or `thumb` (JPEG). 403 `invalid_or_expired_link`; 404 `media_not_found` (deleted, signer inactive, or signer lost `media` access); 404 `media_variant_not_available`. |
+| POST | `/media/{asset_id}/complete` | Uploader only | none | 200 `MediaOut` (`upload_status` `stored`) | 409 `incomplete_upload:<have>/<declared>`, `upload_rejected`. 422 `unrecognised_file_type`, `heic_not_supported_use_jpeg`, `content_is_not_a_supported_video`, `content_is_not_a_supported_image` (a 422 marks the asset `rejected`). Only the size and magic bytes are checked here; the API never decodes or probes the file (see [Recording upload protocol](#recording-upload-protocol)). Idempotent once stored. |
+| DELETE | `/media/{asset_id}` | Farmer (`write`) | none | 204 | Soft delete (`deleted_at`). The bytes and derived objects are then purged, and `purged_at` is set once none remain. A failed purge is retried by the worker sweeper. 409 `retained_as_insurance_evidence` if the file is in any case. 409 `recording_is_being_processed` while queued, processing or retryable. Audited as `media.delete`. |
+| GET | `/media/{asset_id}/content?u=&exp=&v=&sig=` | Holder of a valid signed link (no Bearer header) | none | The file, streamed through the API, inline. Headers: `Cache-Control: private, max-age=300`, `Accept-Ranges: bytes`, `X-Content-Type-Options: nosniff` | `v` is `original`, `preview` (MP4) or `thumb` (JPEG). **Range requests:** a single byte range (`bytes=a-b`, `bytes=a-`, `bytes=-n`) returns **206** with `Content-Range` and `Content-Length`. An unsatisfiable or malformed header, including multi-range, returns **416** `invalid_range`. Safari needs ranges for video playback. **No presigned bucket URLs are issued.** The API reads the object from private storage on each request after checking the signature and the signer's current `media` access. Platform-admin reads are audited as `admin.media_read` (variant in details). 403 `invalid_or_expired_link`; 404 `media_not_found` (deleted, signer inactive, or signer lost `media` access); 404 `media_variant_not_available`. |
 
 ## Insurance cases and evidence (`/insurance`, `/evidence-flags`)
 
@@ -161,7 +174,46 @@ All endpoints act on the caller's own notifications only.
 | POST | `/notifications/{nid}/read` | Owner | none | 204 | 404 `notification_not_found`. |
 | POST | `/notifications/read-all` | Any signed-in user | none | 204 | |
 
+## Privacy requests (`/privacy`)
+
+Routes in `backend/app/api/privacy.py`. A request is a trackable record. The response is a tracked status, not an
+automatic action: staff decide and execute (see "Privacy operations" below).
+
+| Method | Path | Who may call | Request body | Response | Notes |
+|---|---|---|---|---|---|
+| GET | `/privacy/notice` | Anyone (no token) | none | `{"notice_version", "reviewed", "data_fiduciary", "contact": {"name", "phone", "email"}, "purposes": [{"id", "required"}]}` | Public. `notice_version` is `2026-11-v1`. `reviewed`, `data_fiduciary` and the `contact` fields come from operator configuration (`privacy_notice_reviewed`, `data_fiduciary_name`, `grievance_contact_*`) and are `false` or `null` until it is set. |
+| POST | `/privacy/requests` | Any signed-in user | `PrivacyRequestIn`: `kind` (`access`, `correction`, `erasure`, `grievance`, `consent`, `other`), `details?` (max 2000) | 201 `PrivacyRequestOut` | 429 `too_many_open_requests` at 10 open requests per user (open = `received`, `in_progress`, `waiting_for_requester`, `on_hold`). `due_at` is now + `privacy_request_due_days` (default 30, an internal target). Platform admins are notified with ids only. Audited as `privacy.request_created`; the free text is not copied into the audit log. |
+| GET | `/privacy/requests` | Any signed-in user | none | list of `PrivacyRequestOut`, newest first | Own requests only. |
+| GET | `/privacy/export` | Any signed-in user | none | JSON object | A copy of the caller's own records. Media is listed by id and hash, not embedded. Audited as `privacy.self_export`. |
+
+`PrivacyRequestOut` fields: `id`, `kind`, `status`, `details`, `response_note`, `created_at`, `updated_at`, `due_at`,
+`completed_at`. Statuses: `received`, `in_progress`, `waiting_for_requester`, `on_hold`, `completed`, `rejected`.
+`response_note` is written by staff and shown to the requester.
+
+## Privacy operations (`/admin/privacy`, `/admin/legal-holds`)
+
+Platform admin only (`platform_admin`). Every action is audited. Erasure is irreversible for personal content.
+
+| Method | Path | Who may call | Request body | Response | Notes |
+|---|---|---|---|---|---|
+| GET | `/admin/privacy/requests` | Platform admin | Query `status?` (one of the statuses above) | list of `PrivacyRequestAdminOut` (max 200, ordered by `due_at`) | `PrivacyRequestAdminOut` adds `user_id`, `requester_role`, `overdue` (open and past `due_at`), `erasure_report` (counts only) and `active_holds` (number of legal holds that cover the requester). |
+| PATCH | `/admin/privacy/requests/{req_id}` | Platform admin | `PrivacyRequestPatch`: `status`, `response_note?` (max 2000) | 200 `PrivacyRequestAdminOut` | 404 `request_not_found`; 409 `request_already_closed` (already `completed` or `rejected`); 422 `rejection_needs_reason` (`rejected` needs a non-empty `response_note`); 409 `execute_erasure_first` (an erasure request cannot be marked `completed` before erasure has run and produced an `erasure_report`). Sets `handled_by_id`, and `completed_at` when closed. Audited as `privacy.request_status`. The requester is notified without details. |
+| POST | `/admin/privacy/requests/{req_id}/erase` | Platform admin | `{"confirm": "ERASE"}` (any other value fails validation with 422) | 200 `PrivacyRequestAdminOut` with `erasure_report` | **Irreversible.** 404 `request_not_found`; 409 `not_an_erasure_request`, `request_already_closed`, `cannot_erase_this_account` (the account is missing or belongs to a platform admin). Status becomes `completed` when the report is complete, otherwise `on_hold`. Data under a legal hold is kept and reported; re-run this endpoint after the hold is released. Audited as `privacy.erasure_executed` (counts only). A ledger write failure is audited as `privacy.ledger_write_failed` and does not undo the erasure. |
+| GET | `/admin/legal-holds` | Platform admin | Query `include_released` (default `false`) | list of `LegalHoldOut` | |
+| POST | `/admin/legal-holds` | Platform admin | `LegalHoldIn`: `scope` (`user`, `farm`, `animal`, `insurance_case`), `scope_id` (UUID), `reason` (5-300 characters), `reference?` (max 120) | 201 `LegalHoldOut` | 404 `hold_target_not_found` when the scoped record does not exist. The reason must not contain personal data. Audited as `privacy.hold_placed`. |
+| POST | `/admin/legal-holds/{hold_id}/release` | Platform admin | none | 200 `LegalHoldOut` | 404 `hold_not_found`. Idempotent: the first call sets `released_at` and `released_by_id`; later calls return the same row. Audited as `privacy.hold_released`. |
+
+`LegalHoldOut` fields: `id`, `scope`, `scope_id`, `reason`, `reference`, `created_at`, `released_at`.
+
+**Erasure report** (`erasure_report` on the request). It holds counts only, for example `media_purged`,
+`media_retained_evidence`, `media_retained_hold`, `animals_erased`, `animals_retained_hold`, `farms_erased`,
+`farms_retained_hold`, `identifiers_deleted`, `notifications_deleted`, `grants_revoked`, `account_anonymised`,
+`account_retained_hold`, `storage_failures`, `consent_rows_retained` and `complete`. What each step removes and keeps is
+described in [DATA_MODEL.md](DATA_MODEL.md#erasure-and-tombstones).
+
 ## Institution dashboard and platform admin (`/institution`, `/admin`)
+
+Platform admin GET requests are audited as `admin.read` (see Conventions).
 
 | Method | Path | Who may call | Request body | Response | Notes |
 |---|---|---|---|---|---|
@@ -194,13 +246,14 @@ safe at every step. The bytes are sent in raw form, never as multipart.
      HEIC is refused with 422 `heic_not_supported_use_jpeg`.
    - Kind match: video or image must match the declared `kind`. Otherwise 422 `content_is_not_a_supported_video` or
      `content_is_not_a_supported_image`.
-   - Video only, ffprobe: unreadable files return 422 `video_unreadable:<reason>`. Duration must be 3-60 s
-     (`video_too_short`, `video_too_long`). Resolution may not exceed 4096 x 4096 pixels (`video_resolution_too_high`).
-     Checks on duration apply when ffprobe reports a duration.
    - SHA-256 is computed, the file is moved to `objects/`, and the asset becomes `stored`.
 
-   A rejected asset is marked `rejected`. Further chunk or complete calls return 409 `upload_rejected`, so the client
-   must reserve a new slot. Completion is idempotent once the asset is stored.
+   The API does **not** run ffprobe, decode frames or check duration or resolution. Those checks happen later, in
+   the media sandbox, during processing (see [Processing failures](#processing-failures-status_detail)). A file that
+   passes `/complete` but fails there is marked `rejected` and its recording becomes `FAILED`.
+
+   A file rejected at `/complete` is marked `rejected`. Further chunk or complete calls return 409 `upload_rejected`,
+   so the client must reserve a new slot. Completion is idempotent once the asset is stored.
 6. **Submit.** `POST /recordings/{id}/submit` needs at least one stored file (422 `no_completed_media`) and no slot
    still `pending` or `uploading` (409 `uploads_still_in_progress`). The server creates a processing job, sets
    `QUEUED`, and adds evidence items when the recording is linked to an insurance case. Submit is idempotent.
@@ -224,11 +277,34 @@ stateDiagram-v2
 
 - `COMPLETED` and `INCONCLUSIVE` set `completed_at`. Both mean the pipeline finished. INCONCLUSIVE means the
   footage needs a retake or is not usable for the purpose.
-- A permanent error (for example `no_stored_media`, `no_frames_decoded`, `image_not_decodable`) goes straight to
-  `FAILED`, with the reason in `status_detail`. These are not retried.
-- Other exceptions retry up to `max_attempts` = 3 (one run plus two RQ retries). The job timeout is 600 s. A
-  sweeper re-queues jobs that were never pushed to Redis and jobs whose worker died.
+- A permanent error goes straight to `FAILED`, with the reason in `status_detail`. The failing asset is marked
+  `rejected` with the same reason. These are not retried.
+- Transient errors (sandbox timeout, sandbox restart, internal sandbox error) go to `RETRYABLE` and retry up to
+  `max_attempts` = 3 (one run plus two RQ retries). The job timeout is 600 s. A sweeper re-queues jobs that were
+  never pushed to Redis and jobs whose worker died.
 - The `FAILED` status and `status_detail` `processing_error_after_retries` mean retries were exhausted.
+
+#### Processing failures (`status_detail`)
+
+Values are set by the media sandbox's analyzer (`backend/app/sandbox/analyze.py`) and the worker
+(`backend/app/worker/tasks.py`). Permanent values come with `FAILED`; transient ones with `RETRYABLE`.
+
+| `status_detail` | Status | Meaning |
+|---|---|---|
+| `video_unreadable:<reason>` | `FAILED` | ffprobe or the decoder could not read the video. `<reason>` is truncated. |
+| `video_too_short` | `FAILED` | Duration below `min_video_seconds` (default 3 s). |
+| `video_too_long` | `FAILED` | Duration above `max_video_seconds` (default 60 s). |
+| `video_resolution_too_high` | `FAILED` | Width x height above 4096 x 4096 pixels. |
+| `no_frames_decoded:<exception>` | `FAILED` | The video opened but no frames could be decoded. |
+| `image_unreadable` | `FAILED` | The image could not be decoded. |
+| `image_resolution_too_high` | `FAILED` | Image dimensions above the sandbox limit. |
+| `no_stored_media` | `FAILED` | The recording has no stored file to analyse. |
+| `sandbox_memory_limit` | `FAILED` | The analyzer ran out of memory under its limits. |
+| `unprocessable_media` | `FAILED` | Fallback when the sandbox gives no reason. |
+| `temporary_processing_error` | `RETRYABLE` | A transient failure (sandbox unavailable, timeout or restart). The job is retried. |
+| `processing_error_after_retries` | `FAILED` | Transient failures used up all attempts. |
+
+`INCONCLUSIVE` recordings have no `status_detail` error. Their guidance is in the analysis results (retake).
 
 ### Analysis modules
 
@@ -256,5 +332,9 @@ older runs remain as history. `RecordingOut.results` shows only the newest job.
 | `local_id_already_used_on_this_farm`, `phone_already_registered`, `recording_already_submitted`, `offset_mismatch:<n>`, `upload_rejected`, `case_already_decided` | 409 | State conflicts |
 | `consent_data_storage_required`, `consent_storage_required`, `animal_not_active`, `pashu_aadhaar_must_be_12_digits` | 422 | Validation |
 | `chunk_size_invalid`, `video_too_large`, `image_too_large`, `exceeds_declared_size` | 413 | Upload size |
-| `too_many_attempts`, `too_many_unfinished_uploads` | 429 | Rate and quota limits |
+| `too_many_attempts`, `too_many_unfinished_uploads`, `too_many_open_requests` | 429 | Rate and quota limits |
 | `invalid_or_expired_link` | 403 | Signed media links |
+| `invalid_range` | 416 | `Range` header on media content |
+| `request_not_found`, `hold_not_found`, `hold_target_not_found` | 404 | Privacy operations |
+| `request_already_closed`, `not_an_erasure_request`, `cannot_erase_this_account`, `execute_erasure_first` | 409 | Privacy operations |
+| `rejection_needs_reason` | 422 | Privacy operations |

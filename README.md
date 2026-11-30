@@ -5,9 +5,11 @@ Indian smallholder dairy farmers (2–5 cattle/buffalo), with a separate review 
 veterinary, co-operative and insurance staff.
 
 Built by a four-member B.Tech AI & DS team (Pillar 2: Precision Livestock, Dairy Technology and Herd
-Profitability). **Status: working prototype, not production-ready.** The evidence supports classroom/demo use;
-a controlled, supervised pilot needs the external validation in [docs/PILOT_VALIDATION.md](docs/PILOT_VALIDATION.md)
-first. See [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMITATIONS.md).
+Profitability). **Status (2026-11-27): demo-ready; not pilot-ready; not production-ready.** Production-grade
+engineering controls now exist and are tested (see [docs/PRODUCTION_READINESS.md](docs/PRODUCTION_READINESS.md)),
+but a supervised pilot still needs the people- and account-dependent validation in
+[docs/PILOT_VALIDATION.md](docs/PILOT_VALIDATION.md) (devices, field networks, vet and Tamil review, privacy/legal
+decisions). See [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMITATIONS.md).
 
 ## What works today (all exercised by automated tests and/or in a browser)
 
@@ -19,6 +21,7 @@ first. See [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMITATIONS.md).
 | Health triage | Transparent rule engine (23 rules) → monitor / contact vet / urgent, showing inputs, rules fired, advice and limitations. Not a diagnosis |
 | Evidence & insurance | SHA-256 exact duplicates, pHash near-duplicates, cross-animal and cross-case reuse, identifier conflicts, timestamp and location checks; reviewer dashboard with photo comparison, flag resolution, evidence requests, decisions, exportable report; hash-linked audit log |
 | Heat stress | Live Open-Meteo weather (or labelled demo data), NRC-1971 THI, sourced per-group thresholds (crossbred / indigenous cattle / buffalo), 24 h forecast, advice, notifications |
+| Security & operations | Fail-closed production configuration, secrets as files, Redis-shared rate limits, media parsing only in an isolated sandbox (separate no-network container in production), private S3-compatible storage with streamed range-capable delivery, platform-admin reads audited, privacy requests + operator-executed erasure with legal holds, encrypted backups with a verified isolated restore, metrics for monitoring, CI with dependency/container/secret scanning |
 | Access control | Farmer-granted, scoped, revocable access per farm (owner only), with separate view and write health scopes; role ceilings so vet, insurer and co-op see different data; 404 for anything not accessible; password change and "sign out everywhere" revoke old sessions; logout clears cached data on shared phones |
 
 Experimental / unavailable (clearly labelled in the app): animal-presence detector (optional PyTorch
@@ -57,13 +60,14 @@ cd frontend && npm install && npm run dev
 
 Open http://127.0.0.1:5173. Demo logins are listed in [docs/DEMO_GUIDE.md](docs/DEMO_GUIDE.md).
 
-## Docker Compose
+## Docker Compose (local development / demo profile only)
 
 ```bash
 echo "MC_SECRET_KEY=$(python3 -c 'import secrets;print(secrets.token_urlsafe(48))')" > .env && docker compose up --build
 ```
 
-Web app on http://localhost:8080. Start-up order is enforced by health checks (the worker waits until migrations
+Web app on http://localhost:8080. This profile uses development defaults and is **not** a production deployment;
+the production topology is `deploy/compose.prod.yml` ([docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)). Start-up order is enforced by health checks (the worker waits until migrations
 have run). Operator runbook, upgrades and troubleshooting: [docs/OPERATOR_HANDOFF.md](docs/OPERATOR_HANDOFF.md).
 Verified end to end on 2026-11-26 with the current code: images rebuilt, migration applied to an existing database,
 all services healthy, Playwright 3/3 against :8080 (see progress.md).
@@ -78,13 +82,19 @@ cd backend && .venv/bin/python -m pytest
 cd frontend && npm test && npx tsc -b && npm run e2e
 ```
 
-`npm run e2e` needs the API, worker and `npm run dev` running; point it at a **disposable** database because it
-creates accounts. Against a Compose stack: `E2E_BASE_URL=http://localhost:8080 npx playwright test`.
+`npm run e2e` needs the API, worker and `npm run dev` running; point it at a **disposable** instance because it
+creates accounts and executes an erasure. `e2e/staff-and-privacy.spec.ts` also needs `python -m app.cli seed-demo`.
+Against a Compose stack: `E2E_BASE_URL=http://localhost:8080 npx playwright test`. Results of every run: [docs/TEST_PLAN.md](docs/TEST_PLAN.md).
 
 PostgreSQL variant: `MC_TEST_DATABASE_URL=postgresql+psycopg://…/maaducare_test .venv/bin/python -m pytest`.
 **The fixtures drop and recreate the `public` schema of that database** — use a dedicated test database only.
 
 ## Documentation
+
+**Production:** [Readiness tracker](docs/PRODUCTION_READINESS.md) · [Threat model](docs/THREAT_MODEL.md) ·
+[Deployment](docs/DEPLOYMENT.md) · [Operations](docs/OPERATIONS.md) · [Backup & restore](docs/BACKUP_RESTORE.md) ·
+[Incident response](docs/INCIDENT_RESPONSE.md) · [Privacy operations](docs/PRIVACY_OPERATIONS.md) ·
+[Release checklist](docs/RELEASE_CHECKLIST.md)
 
 [Specification](docs/SPECIFICATION.md) · [Architecture](docs/ARCHITECTURE.md) · [Data model](docs/DATA_MODEL.md) ·
 [API](docs/API.md) · [AI evaluation](docs/AI_EVALUATION.md) · [Security & privacy](docs/SECURITY_AND_PRIVACY.md) ·
@@ -94,6 +104,6 @@ PostgreSQL variant: `MC_TEST_DATABASE_URL=postgresql+psycopg://…/maaducare_tes
 
 ## Data and licences
 
-Weather: Open-Meteo (data CC BY 4.0; the free API is for **non-commercial** use — a commercial
-deployment needs a paid plan). Muzzle research data: Li, Erickson & Xiong (2022), Zenodo 6324361,
+Weather: Open-Meteo (data CC BY 4.0; the free API is **non-commercial** and is refused when `MC_ENV=production` —
+use the paid customer API or `disabled`). Muzzle research data: Li, Erickson & Xiong (2022), Zenodo 6324361,
 CC BY 4.0. No farmer media is sent to any external AI service.

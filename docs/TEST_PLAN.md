@@ -6,6 +6,8 @@
 | Backend unit + API (pytest) | `cd backend && .venv/bin/python -m pytest` | Triage rules, THI, pHash, magic bytes, full API flows with real ffmpeg-encoded media, inline job execution with the same retry semantics as RQ |
 | Backend on PostgreSQL | `MC_TEST_DATABASE_URL=postgresql+psycopg://maaducare@127.0.0.1:5433/maaducare_test .venv/bin/python -m pytest` | Same suite against PostgreSQL 14 (row locks, advisory lock for the audit chain) |
 | Frontend unit (vitest) | `cd frontend && npm test` | Tamil/English key + placeholder parity, resumable uploader (chunking, resume from server offset, retry/backoff), status tracker |
+| Production hardening (pytest) | `tests/test_production_hardening.py`, `tests/test_fork_safety.py` | Config fail-closed, file secrets, key rotation, log redaction, trusted proxies, Redis limiter (real `redis-server` on a random port, skipped if absent), headers, metrics, admin-read audit, media sandbox (no secrets, timeout, playlist refusal, spool transport), S3 adapter (moto), purge retry, privacy requests/export/erasure/holds/ledger, backup crypto, weather licensing, operator session revocation, fork safety |
+| End-to-end staff + privacy (Playwright) | `e2e/staff-and-privacy.spec.ts` against a disposable stack with `seed-demo` | Privacy request via UI → operator reply; erasure with typed confirmation; insurer case review with duplicate flag acknowledgement and decision; audit-chain verification; failed-job re-queue; negative authorisation (role, organisation, revoked grant, staff writes) |
 | End-to-end (Playwright, Pixel 7 emulation) | API on :8000, worker, `npm run dev`, then `npm run e2e`; against Compose: `E2E_BASE_URL=http://localhost:8080 npm run e2e` | Real UI: register → farm → 3 animals → upload real Chrome-MediaRecorder WebM → background processing → result with triage → animal history; URL-tampering returns not-found |
 
 Fixtures: synthetic ffmpeg test patterns and a Chrome MediaRecorder canvas recording (`backend/tests/fixtures/`). **No real animal
@@ -49,7 +51,30 @@ limit and limiter memory, no phone in erasure notifications, `viewer_can_add_hea
 `frontend/src/__tests__/review-fixes.test.tsx` (draft ownership on shared phones, `<html lang>` on first load, Tamil
 present for new strings, offline banner follows real reachability).
 
+Session 4 (2026-11-27, production-hardening pass). All commands run on the development Mac; synthetic data only.
+| Check | Command / target | Result |
+|---|---|---|
+| Baseline before changes | `pytest` (SQLite temp DB); `npx vitest run` | 65 passed; 12 passed |
+| Backend, SQLite | `cd backend && .venv/bin/python -m pytest` (temporary SQLite + temporary storage) | **107 passed** |
+| Backend, PostgreSQL | same with `MC_TEST_DATABASE_URL=…127.0.0.1:5433/maaducare_test` — confirmed a separate, dedicated test database (dev database is `maaducare`); local server PostgreSQL 14.20 | **107 passed** |
+| Frontend | `npx vitest run`; `npx tsc -b`; `npm run build` | **14 passed**; clean; built |
+| Migration upgrade with data | previous release's code (`git archive HEAD`) created real data via its API in the disposable DB `maaducare_upgrade_test`; new code `alembic upgrade head` → API login, recordings, legacy media (thumb 200, range 206), audit chain 15/15, reconcile consistent; `downgrade -1` → `8576b0b7bfca`; `upgrade head`; `alembic check` | all passed |
+| Backup / restore | `backup-create`, `backup-verify`, `restore-test` into empty `maaducare_restore_test` + empty dir; restore over live DB; wrong key | backup verified; restore 6/6 checks ok; refusal ok; wrong key rejected |
+| Images | `docker build` api + web; run as `10001:10001` / `nginx` | built; non-root |
+| Fail-closed container start | `docker run -e MC_ENV=production maaducare-api:hardening` | refused with the list of missing settings |
+| Media-sandbox container | `--network none --read-only --cap-drop ALL --security-opt no-new-privileges --memory 1g --pids-limit 128`, spool jobs | valid video processed (12 frames, preview, thumb, all rlimits applied); random bytes rejected; no network; read-only root; CapEff 0 |
+| Image scan | `trivy image --severity HIGH,CRITICAL` | web: 0; api: 352 (all without upstream fix; ffmpeg libraries) |
+| Dependency scan | `pip-audit -r requirements-dev.lock --require-hashes`; `npm audit --omit=dev` | no known Python vulnerabilities; npm: react-router (2 moderate), zod (1 high), fixes need major upgrades |
+| Secret scan | `gitleaks git`, `gitleaks dir`; `trivy fs --scanners misconfig,secret` | 1 false positive in prose (ignored by fingerprint); `backend/.env` git-ignored, never committed; Dockerfiles 0 HIGH/CRITICAL |
+| Prod config | `docker compose -f deploy/compose.prod.yml config` (placeholder values); `caddy validate` | valid; all services read-only, caps dropped, no-new-privileges; only edge publishes ports; sandbox `network_mode: none` |
+| Compose e2e | throwaway project `maaducare-verify` (own volumes, web on 127.0.0.1:8090), `seed-demo`, `E2E_BASE_URL=http://127.0.0.1:8090 npx playwright test` | **8 passed** (after fixing the worker fork-safety bug below) |
+| Browser walkthrough | built-in browser on :8090: Tamil farmer settings (privacy notice draft warning, "not published" contacts, purposes, request form), request submission, staff privacy screen | rendered and worked; vet/co-op screens not walked manually this session |
+| CI workflow | `.github/workflows/ci.yml` | YAML parsed; **not executed** on GitHub |
+
 ## Bugs found by testing (fixed, with regression tests)
+- Worker fork safety (2026-11-27, found by the Compose e2e run): RQ forks a work-horse per job while the recovery sweeper thread used the same connection pool → `prepared statement "_pg3_0" already exists` / "server closed the connection", then a deadlocked work-horse. Fix: per-process DB engine and the sweeper moved to a separately spawned process (`tests/test_fork_safety.py`).
+- `probe()` shadowed its new `fmt` parameter with the ffprobe "format" dict (found by the WebM regression test).
+- Test isolation: `tests/conftest.py` is imported twice, each with its own temp dir; storage cleanup now uses the configured root.
 - Form inputs ignored by react-hook-form (missing `forwardRef`) — found in browser.
 - Chrome MediaRecorder WebM has no duration header; packet-time fallback mis-parsed ffprobe CSV — found in browser; fixture added.
 - Movement check failed on duplicated-frame video (median → p75) — found in browser; regression test added.
@@ -59,4 +84,5 @@ present for new strings, offline banner follows real reachability).
 
 ## Not yet tested
 Real field recordings on low-end Android phones, iOS Safari camera capture, 2G/3G network conditions on a device,
-accessibility audit with screen readers, load testing.
+accessibility audit with screen readers, load testing, the production topology on a real bucket/domain, a
+production-sized restore, a penetration test, the CI workflow on GitHub.

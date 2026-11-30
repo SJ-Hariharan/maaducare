@@ -1,37 +1,77 @@
-# Deployment and operating costs
+# Deployment
 
-## Topology
-One small VM (2 vCPU / 4 GB) is sufficient for a pilot of a few hundred farmers: `web` (nginx + static PWA),
-`api` (uvicorn), `worker` (RQ), PostgreSQL, Redis, and a media volume — exactly `docker-compose.yml`.
+Two profiles. Nothing in this repository creates cloud resources or deploys anything by itself.
 
-```bash
-echo "MC_SECRET_KEY=$(python3 -c 'import secrets;print(secrets.token_urlsafe(48))')" >> .env
+| | `docker-compose.yml` | `deploy/compose.prod.yml` |
+|---|---|---|
+| Purpose | Local development / classroom demo | Provider-neutral production topology on one VM |
+| `MC_ENV` | `development` (production checks skipped) | `production` (fails closed) |
+| TLS | none (localhost only, port 8080 bound to 127.0.0.1) | Caddy automatic HTTPS + HSTS |
+| Secrets | `.env` with a random `MC_SECRET_KEY`; default DB password | files in `${MC_SECRETS_DIR}` → `/run/secrets/*` |
+| Media | local volume | private S3-compatible bucket |
+| Media parsing | analyzer child process inside the worker | separate `media-sandbox` container, no network |
+| Status | Verified end to end on 2026-11-27 (Playwright 8/8) | Files validated (`docker compose config`, `caddy validate`); **never run against a real bucket/domain** |
+
+## Production topology
 ```
-
-```bash
-docker compose up -d --build && docker compose exec api python -m app.cli seed-demo
+internet ─443─▶ edge (Caddy: TLS, HSTS, log redaction) ─▶ web (nginx :8080, unprivileged, CSP) ─▶ api ×2 workers
+                                                                                       │      │
+                          data network (internal: true, no egress) ◀──────────────────┘      │
+                          ├─ db (PostgreSQL 16, scram-sha-256, data checksums)                │ egress network
+                          ├─ redis (7.4, ACL user + password, protected mode, noeviction)      ├─▶ object storage
+                          └─ worker ──spool volume──▶ media-sandbox (network_mode: none)       └─▶ weather API (licensed)
+migrate (one-shot alembic upgrade) runs before api/worker; backup (profile "ops") runs from cron.
 ```
+Every service: `read_only: true`, `cap_drop: [ALL]`, `no-new-privileges`, `init: true`, restart policy, log
+rotation; only `edge` publishes ports (80/443). The database is on the internal network without TLS
+(`MC_DATABASE_REQUIRE_TLS=false`) — acceptable only because it is on the same host's private network; a
+managed database must use `sslmode=verify-full` with `MC_DATABASE_REQUIRE_TLS=true`.
 
-Start order is enforced by health checks: `db` healthy → `api` runs `alembic upgrade head` and becomes healthy only when
-`/api/health` answers → `worker` and `web` start. All services use `restart: unless-stopped`. Operator runbook:
-[OPERATOR_HANDOFF.md](OPERATOR_HANDOFF.md).
+| Port | Service | Exposure |
+|---|---|---|
+| 443/80 | edge | public (80 redirects to 443) |
+| 8080 | web | edge network only |
+| 8000 | api | app network (web) + metrics scraping on the private network |
+| 5432 | db | data network only |
+| 6379 | redis | data network only |
+| — | media-sandbox | no network |
 
-## Production checklist
-- TLS in front of `web` (e.g. Caddy/Traefik/managed load balancer). The PWA camera API requires HTTPS.
-- `MC_ENV=production`, strong `MC_SECRET_KEY`, strong `POSTGRES_PASSWORD`, Redis password and no public Redis/Postgres ports.
-- Media on an S3-compatible bucket: implement the `Storage` protocol in `app/core/storage.py` (methods: append_part, part_size,
-  finalize, open, local_path, put_bytes, exists, delete). The worker needs local paths for ffmpeg — download to a temp file.
-- Nightly PostgreSQL backups + media backups; export the audit-chain head hash daily to an external write-once location.
-- Cron: `python -m app.cli heat-sweep` hourly (weather advisories for all farms), sweeper runs inside the worker.
-- Log retention, uptime monitoring of `/api/ready`, alerting on failed jobs (`/admin/jobs`).
-- Weather licence: Open-Meteo free API is non-commercial. A commercial operator must buy an Open-Meteo plan
-  (customer API host) or another licensed provider; switch via `MC_OPEN_METEO_BASE_URL`.
-- Complete the DPDP items in SECURITY_AND_PRIVACY.md (grievance officer, breach runbook, retention schedule, DPIA).
+Health: `edge` → `web` → `api` (`/api/health` health check, `/api/ready` for external monitoring). Worker
+lifecycle: `migrate` must complete; worker restarts automatically; `stop_grace_period: 120s` lets a running
+job finish; the sweeper (separate spawned process) re-enqueues anything interrupted and retries purges.
+
+## Configuration reference (production)
+`python -m app.cli check-config` lists every problem; startup refuses to run while any remains. Required:
+- `MC_SECRET_KEY(_FILE)` ≥ 32 random chars; optional `MC_SECRET_KEY_PREVIOUS(_FILE)` during rotation.
+- `MC_DATABASE_URL(_FILE)`: PostgreSQL with a strong password (not a default), `sslmode=verify-full` unless `MC_DATABASE_REQUIRE_TLS=false`.
+- `MC_REDIS_URL(_FILE)` with a strong password; `rediss://` when `MC_REDIS_REQUIRE_TLS=true`; `MC_JOBS_INLINE=false`; `MC_RATE_LIMIT_BACKEND=redis`.
+- `MC_CORS_ORIGINS`: explicit `https://` origins; `MC_TRUSTED_PROXIES`: the proxy networks (no wildcard).
+- `MC_STORAGE_BACKEND=s3`, `MC_S3_BUCKET`, `MC_S3_REGION`, `MC_S3_SSE` (`AES256` or `aws:kms` + key id), https endpoint if S3-compatible.
+- `MC_MEDIA_SANDBOX=spool`.
+- `MC_WEATHER_PROVIDER=open-meteo-customer` (+ `MC_WEATHER_API_KEY`) or `disabled`. The free Open-Meteo API and demo data are refused.
+- `MC_API_DOCS_ENABLED=false`, `MC_LOG_FORMAT=json`, media links 30–600 s, tokens ≤ 24 h, `MC_METRICS_TOKEN` ≥ 32 chars if set.
+- `MC_DATA_FIDUCIARY_NAME`, `MC_GRIEVANCE_CONTACT_PHONE` or `_EMAIL`, and `MC_PRIVACY_NOTICE_REVIEWED=true` (only after counsel approves the notice) — **organisational inputs, never defaulted**.
+
+## Reproducible deployment procedure (once the decisions in PRODUCTION_READINESS.md are made)
+1. Build images in CI from a tagged commit; CI runs tests, scans and produces an SBOM. Push to the
+   organisation's registry; record the **digests**.
+2. Provision: one VM (proposal: 2 vCPU / 4–8 GB / 80 GB disk, Indian region), Docker Engine with Compose v2,
+   host firewall allowing 80/443 (+ SSH from admin addresses only), NTP to NIC/NPL servers, automatic OS updates.
+3. Storage: create the bucket per `deploy/s3/README.md` (Block Public Access, SSE, versioning, lifecycle, least-privilege credential).
+4. Secrets: create `${MC_SECRETS_DIR}` per `deploy/secrets.example.md` on the server.
+5. `cp deploy/prod.env.example deploy/prod.env`; fill domain, image digests, bucket, region, contacts, weather provider.
+6. DNS A/AAAA record → VM. `docker compose -f deploy/compose.prod.yml --env-file deploy/prod.env up -d`.
+7. Check: `https://<domain>/api/ready` 200; `docker compose … ps` all healthy; `check-config` passes inside `api`.
+8. Install `deploy/cron.example` (heat sweep, backups, audit anchor, reconcile) and log shipping; set up alerts (OPERATIONS.md).
+9. Run a restore drill into a separate empty database (BACKUP_RESTORE.md) before admitting real farmers.
+
+## Provider-specific choices still needed (operator)
+Hosting provider and region; VM size; managed PostgreSQL vs container (managed recommended for PITR and
+TLS); managed Redis or container; object-storage provider + region + KMS; registry; DNS; log store and its
+location; uptime monitor; off-host backup location; weather provider plan; budget owner. Costs must be quoted
+by the providers at the time — this repository contains no prices.
 
 ## Who pays (farmer cost stays ₹0)
-The farmer uses an existing phone and the app's data use (a 10 s, ~1.5 Mbps recording ≈ 2 MB). Platform running costs —
-hosting, storage, backups, weather API (if commercial), support staff, veterinary review time — are borne by a sponsor:
-milk co-operative / FPO (herd health, fewer losses), insurer (lower verification cost, fewer disputed claims), NGO or
-government livestock programme. Rough order of magnitude for a pilot: one small cloud VM + ~50–100 GB storage per year
-for a few hundred farmers; exact prices depend on provider and must be quoted at deployment time. Optional SMS/WhatsApp
-alerts would add per-message provider charges and are therefore not enabled by default.
+Farmers use their existing phone and a few MB of data per recording; no paid SMS/OTP is used. Hosting,
+storage, backups, the weather licence, support staff and veterinary review time are carried by the sponsoring
+organisation (co-operative, insurer, NGO, government programme or university) — to be agreed.

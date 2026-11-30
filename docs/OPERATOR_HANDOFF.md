@@ -1,7 +1,9 @@
 # Operator handoff
 
-How to start, check, upgrade and troubleshoot a MaaduCare instance. For production hardening see DEPLOYMENT.md;
-for what must be validated before a pilot see PILOT_VALIDATION.md.
+How to start, check, upgrade and troubleshoot a **local/demo** MaaduCare instance (`docker-compose.yml`).
+Production: DEPLOYMENT.md (topology, configuration), OPERATIONS.md (monitoring, logs, secrets, audit anchoring,
+upgrades/rollback), BACKUP_RESTORE.md, INCIDENT_RESPONSE.md, PRIVACY_OPERATIONS.md (rights requests and
+erasure), RELEASE_CHECKLIST.md. Pilot gate: PILOT_VALIDATION.md. Status: PRODUCTION_READINESS.md.
 
 ## 1. Start (Docker Compose)
 Requirements: Docker with Compose v2 and **at least 10 GB of free disk** (images, build cache and media). A build
@@ -50,7 +52,7 @@ disposable instance — it creates accounts.
 Take a database backup first:
 
 ```bash
-docker compose exec db pg_dump -U maaducare maaducare > backup-$(date +%F).sql
+docker compose exec -T db pg_dump -U maaducare -Fc maaducare > backup-$(date +%F).dump   # demo profile only; production uses the encrypted `backup` service (BACKUP_RESTORE.md)
 ```
 
 Migration `8576b0b7bfca` (2026-11-26) adds `farm_access_grants.can_add_health_records` (default false) and
@@ -65,13 +67,18 @@ the farmer has to tick "Vet may add health records" in Settings → sharing. Tel
 | Recording stuck at "Received" | Worker down or Redis unavailable | `docker compose ps`, `logs worker`; the sweeper re-enqueues jobs within ~60 s after the worker returns; admin **Jobs** → re-queue |
 | Recording FAILED after retries | Unreadable media or processing error | Admin **Jobs** shows `last_error`; farmer is told to record again |
 | Users suddenly logged out | Someone used "Sign out everywhere" or changed password; or `MC_SECRET_KEY` changed | Expected; log in again |
+| Recording FAILED with "could not be opened" / too short / too long | The media sandbox rejected the file (it is checked during processing, not at upload) | Ask the farmer to record again; admin **Jobs** shows the reason |
+| Worker jobs stuck "running" after a container restart | Interrupted job | The sweeper marks it failed and re-queues after ~12 min; or **Jobs** → re-queue |
 | Heat advisory shows "demo" | `MC_WEATHER_PROVIDER=demo` or weather outage (last advisory kept) | Set provider; check outbound network |
 
 ## 6. Routine tasks
 - Hourly heat advisories: `docker compose exec api python -m app.cli heat-sweep` (schedule with cron).
-- Erasure requests: platform admins get an in-app notification with the account id; follow the organisation's
-  approved procedure (not automated).
-- Daily: export the audit head hash (`/admin/audit/verify`) to an external write-once location.
+- Privacy requests (access, correction, erasure, complaints): **Staff → Privacy requests**. Verify identity by the
+  organisation's procedure first; erasure needs typing `ERASE`; see PRIVACY_OPERATIONS.md §4.
+- Daily: `python -m app.cli audit-anchor` → store the output in a write-once location (OPERATIONS.md §5).
+- Nightly: `backup-create`, `backup-prune`; monthly `restore-test` into an empty database (BACKUP_RESTORE.md).
+- Weekly: `storage-reconcile` (read-only report).
+- Incident: `revoke-sessions <user-uuid> [--deactivate]` signs one account out everywhere (audited).
 
 ## 7. Stop / remove
 `docker compose down` stops containers and keeps data volumes. `docker compose down -v` **deletes** the database,

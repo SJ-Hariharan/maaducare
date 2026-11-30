@@ -146,3 +146,55 @@ weak networks, consented real recordings, vet review, Tamil review, privacy/lega
 - Playwright `E2E_BASE_URL=http://localhost:8080` → **3 passed** (recording journey, URL tampering, account management).
   The new recording's job succeeded in the containerized worker; no 5xx responses in the API log.
 - The stack is left running on :8080 (`docker compose down` stops it and keeps volumes).
+
+## 2026-11-27 — Session 4: production-hardening pass
+
+Started from `completion-pass-review-fixes` @ `033b79d` (clean). Baseline re-run: backend 65 passed, vitest 12 passed.
+Docker, PostgreSQL and Redis were not running at the start. Primary sources (DPDP Act + G.S.R. 843(E)/846(E)/892(E),
+S.O. 5458(E), CERT-In Directions 2022 + FAQs, Open-Meteo terms/pricing/licence, OWASP ASVS 5.0.0, PostgreSQL /
+Redis / Docker / Caddy / S3 docs) were read by a research subagent; citations are in docs/PRIVACY_OPERATIONS.md,
+docs/PRODUCTION_READINESS.md and docs/OPERATIONS.md.
+
+### Built
+- Fail-closed production configuration (no default DB password; checks for secrets, TLS mode, Redis password, CORS,
+  proxies, storage, sandbox, weather licence, docs, logs, fiduciary/contact/notice approval), `_FILE` secrets, key
+  rotation, `check-config`.
+- Redis-shared rate limiting (login, registration, password change) with hashed keys and a per-process fallback;
+  trusted-proxy client IP.
+- Media sandbox: API and worker no longer parse media; analyzer child with empty env, rlimits, timeout, `file`-only
+  ffmpeg protocol and forced demuxer; spool transport to a separate no-network container.
+- S3-compatible private storage adapter (SSE, chunk staging, range streaming), `purged_at`/`derived` columns,
+  purge retry, `storage-reconcile`.
+- Privacy operations: requests + replies + due dates, self-service export, legal holds, operator-executed erasure
+  with tombstones and an erasure ledger, `reapply-erasures`; privacy notice endpoint; farmer and staff UI
+  (97 new strings in English and Tamil).
+- Structured, redacting JSON logs without query strings; security headers; request ids; metrics endpoint +
+  `ops-check`; every platform-admin read audited; `audit-anchor`; `revoke-sessions`.
+- Encrypted backups (AES-256-GCM), verify, prune, isolated `restore-test`.
+- Licensed weather adapter (Open-Meteo customer API), free tier/demo refused in production, key never logged.
+- Hardened images (non-root, digests, hash-pinned deps, OS upgrades), `deploy/compose.prod.yml`, Caddyfile,
+  S3 policies, cron example, CI workflow (tests, migrations, scans, SBOM).
+- Migration `242f068826f6` (additive). Docs: PRODUCTION_READINESS, THREAT_MODEL, PRIVACY_OPERATIONS,
+  INCIDENT_RESPONSE, BACKUP_RESTORE, OPERATIONS, RELEASE_CHECKLIST, DEPLOYMENT (rewritten), SECURITY_AND_PRIVACY
+  (rewritten); API, DATA_MODEL and ARCHITECTURE updated by a Haiku subagent and spot-checked.
+
+### Bug found by the Compose e2e run and fixed
+Worker fork safety: the sweeper thread and forked RQ work-horses shared pooled PostgreSQL connections → corrupted
+protocol, then a deadlocked work-horse. Fixed with a per-process engine and a spawned sweeper process.
+
+### Checks (actual results; full table in docs/TEST_PLAN.md)
+Backend 107 passed (SQLite) and 107 passed (PostgreSQL 14.20, dedicated `maaducare_test`); vitest 14 passed; `tsc`
+clean; build OK; upgrade-with-data test passed; backup verify + isolated restore 6/6 checks; containers built,
+fail-closed start confirmed, sandbox container isolation confirmed; trivy web 0 / api 352 HIGH-CRITICAL (no fix,
+ffmpeg libs); pip-audit clean; npm prod advisories need major upgrades; gitleaks clean after one documented false
+positive; prod compose + Caddyfile validate; Playwright 8 passed on a throwaway Compose project (:8090).
+
+### Environment notes
+- Disposable databases created and dropped this session: `maaducare_upgrade_test`, `maaducare_restore_test`.
+- Throwaway Compose project `maaducare-verify` was used for e2e and removed with its own volumes. The earlier
+  `maaducare` dev stack auto-started with Docker Desktop and was left untouched on :8080 (it runs the old images).
+- Local PostgreSQL 14 reached end of life on 12 Nov 2026; CI/production files use 16.
+
+### Release level
+**Demo-ready.** Not pilot-ready (PILOT_VALIDATION A–F open) and not production-ready (operator, legal, provider,
+clinical and language decisions open; production topology not rehearsed on real infrastructure). Nothing committed.

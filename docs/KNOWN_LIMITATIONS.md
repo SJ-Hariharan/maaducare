@@ -16,17 +16,18 @@
 | Tamil text | Written by the team; needs review by native-speaking extension staff |
 
 ## Technical limits
-- Single API instance assumptions: login rate limiting is in-process.
-- ffprobe runs in the API process at upload completion (timeout-bounded, not sandboxed).
+- Production topology (`deploy/compose.prod.yml`: TLS edge, S3 storage, separate media-sandbox container, secrets as files) is validated as configuration and partly in local Docker, but has **never run against a real bucket, domain, certificate or log store**.
+- S3 adapter is tested against an emulator (moto), not a real provider; S3-compatible services must offer strong list-after-write consistency for chunk staging.
+- Media sandbox: parser CVEs without upstream fixes remain exploitable inside the sandbox; no malware scanning.
+- Duration/resolution/decodability are checked during processing, not at upload: an unusable file is accepted and the recording then shows a specific "could not process" reason.
 - Near-duplicate search loads all perceptual hashes into memory — fine for thousands of images, needs an index (BK-tree / LSH / pgvector) at scale.
-- Uploads do not continue while the app is closed; drafts live in IndexedDB, which the browser may evict under storage pressure. The app does not promise background delivery.
-- Offline: the app shell and recently viewed API GETs are cached; creating records requires a connection (recording drafts are kept locally).
-- iOS: HEIC photos are rejected with guidance (set camera to "Most compatible"); in-app recording depends on Safari's MediaRecorder (iOS 14.3+). Live camera was not testable in our development browser; native-camera and gallery fallbacks are always offered.
-- Docker Compose has been run end to end on one development Mac only (latest: 2026-11-26 with the current code); it is a local/demo topology without TLS, backups or secrets management.
-- Existing view-only health grants no longer allow vets to write records after the 2026-11-26 migration; farmers must tick "Vet may add health records" where they want that (fail-closed by design).
-- No password reset without an administrator; no farm-member management screen (memberships can only be created by an administrator).
-- The staff screens changed on 2026-11-26 were checked by typecheck, build and API tests, not by a manual browser walkthrough.
+- Uploads do not continue while the app is closed; drafts live in IndexedDB, which the browser may evict under storage pressure.
+- Offline: the app shell and recently viewed API GETs are cached; creating records requires a connection.
+- iOS: HEIC photos are rejected with guidance; in-app recording depends on Safari's MediaRecorder (iOS 14.3+). Live camera was not testable in our development browser.
+- No self-service password reset (needs an SMS/other channel decision); no farm-member management screen; operator session revocation is CLI-only.
 - No SMS/WhatsApp notifications (provider costs); in-app notifications only.
-- Weather: Open-Meteo free tier is non-commercial; production use by a company requires a paid plan or another licensed source.
-- Erasure requests are recorded and routed to an administrator; the deletion procedure is manual and no retention schedule is automated.
-- See docs/PILOT_VALIDATION.md for the external validation still required before any pilot.
+- Weather: the free Open-Meteo API is refused in production; a paid plan (or `disabled`) is required; requests are not yet de-duplicated by grid cell.
+- Retention: no automatic expiry by category — erasure is executed by staff on request; periods await counsel (PRIVACY_OPERATIONS.md).
+- Local development database is PostgreSQL 14, which reached end of life on 12 Nov 2026; CI, Compose and production files use PostgreSQL 16.
+- npm production dependencies have known moderate/high advisories (react-router 6, zod 3) whose fixes need major upgrades.
+- See docs/PILOT_VALIDATION.md for the external validation still required before any pilot and docs/PRODUCTION_READINESS.md for the release classification.
