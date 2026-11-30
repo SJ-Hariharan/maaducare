@@ -123,3 +123,29 @@ export const ACTIVE_STATES: RecordingStatus[] = ['PENDING', 'UPLOADING', 'QUEUED
 export interface VetRecordInput {
   visit_date: string; vet_name?: string | null; findings?: string | null; treatment?: string | null; follow_up_date?: string | null
 }
+
+// ---------- privacy operations (backend PrivacyRequest* / LegalHold* schemas) ----------
+export type PrivacyKind = 'access' | 'correction' | 'erasure' | 'grievance' | 'consent' | 'other'
+export type PrivacyStatus =
+  | 'received' | 'in_progress' | 'waiting_for_requester' | 'on_hold' | 'completed' | 'rejected'
+export interface PrivacyRequestIn { kind: PrivacyKind; details?: string | null }
+export interface PrivacyRequest {
+  id: string; kind: PrivacyKind; status: PrivacyStatus; details: string | null; response_note: string | null
+  created_at: string; updated_at: string; due_at: string; completed_at: string | null
+}
+export interface PrivacyRequestAdmin extends PrivacyRequest {
+  user_id: string; requester_role: string | null; overdue: boolean
+  erasure_report: Record<string, unknown> | null; active_holds: number
+}
+export interface PrivacyRequestPatch { status: PrivacyStatus; response_note?: string | null }
+export type LegalHoldScope = 'user' | 'farm' | 'animal' | 'insurance_case'
+export interface LegalHoldIn { scope: LegalHoldScope; scope_id: string; reason: string; reference?: string | null }
+export interface LegalHold {
+  id: string; scope: LegalHoldScope; scope_id: string; reason: string; reference: string | null
+  created_at: string; released_at: string | null
+}
+export interface PrivacyNotice {
+  notice_version: string; reviewed: boolean; data_fiduciary: string | null
+  contact: { name: string | null; phone: string | null; email: string | null }
+  purposes: { id: string; required: boolean }[]
+}

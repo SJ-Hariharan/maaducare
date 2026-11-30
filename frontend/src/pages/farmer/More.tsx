@@ -10,6 +10,7 @@ import { useAuth } from '../../lib/auth'
 import { fmtDateTime } from '../../lib/format'
 import { useI18n } from '../../i18n'
 import { useFarms } from './Farms'
+import { PrivacyNoticeCard, PrivacyRequests } from './Privacy'
 
 export function MorePage() {
   const { t } = useI18n()
@@ -124,7 +125,6 @@ export function SettingsPage() {
     mutationFn: (b: { purpose: string; granted: boolean }) => api('/auth/me/consents', { method: 'POST', body: b }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['consents'] }),
   })
-  const erase = useMutation({ mutationFn: () => api('/auth/me/erasure-request', { method: 'POST' }) })
   const [langErr, setLangErr] = useState<unknown>(null)
   const changeLang = async (l: 'ta' | 'en') => {
     setLang(l)
@@ -169,13 +169,10 @@ export function SettingsPage() {
         )}
         {farmIdForSharing && <Sharing key={farmIdForSharing} farmId={farmIdForSharing} />}
       </Card>
-      <SectionTitle>{t('settings.erasure')}</SectionTitle>
-      <Card>
-        {erase.isSuccess ? <Notice tone="ok">{t('settings.erasure_done')}</Notice> : (
-          <Button variant="secondary" onClick={() => window.confirm(t('settings.erasure_confirm')) && erase.mutate()} loading={erase.isPending}>{t('settings.erasure')}</Button>
-        )}
-        {erase.error && <ErrorNotice error={erase.error} />}
-      </Card>
+      <SectionTitle>{t('privacy.notice_title')}</SectionTitle>
+      <PrivacyNoticeCard />
+      <SectionTitle>{t('privacy.requests_title')}</SectionTitle>
+      <PrivacyRequests />
       <SectionTitle>{t('settings.security')}</SectionTitle>
       <AccountSecurity />
       <SectionTitle>{t('settings.about')}</SectionTitle>

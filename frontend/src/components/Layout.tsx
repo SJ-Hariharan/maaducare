@@ -1,7 +1,7 @@
 import clsx from 'clsx'
 import { useQuery } from '@tanstack/react-query'
 import {
-  Bell, ClipboardList, Flag, Gauge, Home, LogOut, Menu, PawPrint, ScrollText, SunMedium, Tractor, Video, Wrench,
+  Bell, ClipboardList, Flag, Gauge, Home, LogOut, Menu, PawPrint, ScrollText, ShieldCheck, SunMedium, Tractor, Video, Wrench,
 } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import { Link, NavLink, Outlet } from 'react-router-dom'
@@ -111,6 +111,7 @@ export function StaffLayout() {
     { to: '/staff/farms', icon: Tractor, label: t('staff.farms'), show: true },
     { to: '/staff/audit', icon: ScrollText, label: t('staff.audit'), show: role === 'platform_admin' || role === 'coop_admin' },
     { to: '/staff/jobs', icon: Wrench, label: t('staff.jobs'), show: role === 'platform_admin' },
+    { to: '/staff/privacy', icon: ShieldCheck, label: t('staff.privacy'), show: role === 'platform_admin' },
     { to: '/notifications', icon: Bell, label: t('notif.title'), show: true },
   ]
   return (

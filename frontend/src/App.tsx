@@ -16,6 +16,7 @@ import { RecordingResultPage } from './pages/farmer/RecordingResult'
 import {
   StaffAnimal, StaffAudit, StaffCaseReview, StaffCases, StaffDashboard, StaffFarm, StaffFarms, StaffFlags, StaffJobs,
 } from './pages/staff/Staff'
+import { StaffPrivacy } from './pages/staff/StaffPrivacy'
 
 export default function App() {
   const { user, loading } = useAuth()
@@ -41,6 +42,7 @@ export default function App() {
           <Route path="/staff/animals/:id" element={<StaffAnimal />} />
           <Route path="/staff/audit" element={<StaffAudit />} />
           <Route path="/staff/jobs" element={<StaffJobs />} />
+          <Route path="/staff/privacy" element={<StaffPrivacy />} />
           <Route path="/notifications" element={<NotificationsPage />} />
           <Route path="*" element={<Navigate to="/staff" replace />} />
         </Route>

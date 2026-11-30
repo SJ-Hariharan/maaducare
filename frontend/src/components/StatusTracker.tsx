@@ -5,6 +5,7 @@ import { useI18n } from '../i18n'
 
 /** Shows the REAL backend state as steps — never an animation detached from the server status. */
 export function StatusTracker({ status, detail }: { status: RecordingStatus; detail?: string | null }) {
+  const code = detail?.split(':')[0]  // e.g. "video_unreadable:no_video_stream" → "video_unreadable"
   const { t } = useI18n()
   const order: Record<RecordingStatus, number> = {
     PENDING: 0, UPLOADING: 0, QUEUED: 2, RETRYABLE: 2, PROCESSING: 3, COMPLETED: 4, INCONCLUSIVE: 4, FAILED: 4,
@@ -41,7 +42,7 @@ export function StatusTracker({ status, detail }: { status: RecordingStatus; det
         })}
       </ol>
       <p className="mt-3 text-center font-semibold" aria-live="polite">{t(`status.${status}`)}</p>
-      {detail && t(`status.${detail}`) !== `status.${detail}` && <p className="text-center text-sm text-muted">{t(`status.${detail}`)}</p>}
+      {code && t(`status.${code}`) !== `status.${code}` && <p className="text-center text-sm text-muted">{t(`status.${code}`)}</p>}
     </div>
   )
 }
