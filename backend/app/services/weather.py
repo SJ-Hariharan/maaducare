@@ -1,9 +1,16 @@
 """Weather providers and the heat-stress advisory (owner: Member 3).
 
-* ``open-meteo``: live data from https://api.open-meteo.com (data CC BY 4.0; the free API tier is for
-  NON-COMMERCIAL use only — a commercial deployment needs a paid Open-Meteo plan).
+* ``open-meteo``: free API https://api.open-meteo.com — NON-COMMERCIAL use only; refused in production.
+* ``open-meteo-customer``: a paid Open-Meteo plan (``customer-api.open-meteo.com`` + ``apikey``). Same
+  response format. Data is CC BY 4.0: the attribution string is stored with every observation and shown
+  next to the data in the app.
 * ``demo``: deterministic synthetic values for offline demos. Always stored with ``is_demo=True`` and
-  shown to users as demonstration data.
+  shown to users as demonstration data; refused in production.
+* ``disabled``: no provider contracted; advisories report the service as unavailable.
+
+Calls are bounded (10 s), cached per farm for ``MC_WEATHER_CACHE_MINUTES``, and a provider failure never
+deletes the last stored advisory. The API key travels in the query string as the provider requires, so
+URL-logging libraries are silenced (app/core/logging.py) and errors never include the URL.
 """
 from __future__ import annotations
 
@@ -27,7 +34,10 @@ class WeatherUnavailable(Exception):
     pass
 
 
-def fetch_open_meteo(lat: float, lon: float) -> dict:
+ATTRIBUTION = "Weather data: Open-Meteo.com (CC BY 4.0)"
+
+
+def fetch_open_meteo(lat: float, lon: float, customer: bool = False) -> dict:
     s = get_settings()
     params = {
         "latitude": lat,
@@ -37,8 +47,13 @@ def fetch_open_meteo(lat: float, lon: float) -> dict:
         "forecast_days": 2,
         "timezone": "UTC",
     }
+    url = s.open_meteo_base_url
+    if customer:
+        if not s.weather_api_key:
+            raise WeatherUnavailable("open-meteo-customer: api key not configured")
+        url, params["apikey"] = s.open_meteo_customer_url, s.weather_api_key
     try:
-        r = httpx.get(s.open_meteo_base_url, params=params, timeout=10.0)
+        r = httpx.get(url, params=params, timeout=10.0)
         r.raise_for_status()
         data = r.json()
         cur = data["current"]
@@ -49,16 +64,18 @@ def fetch_open_meteo(lat: float, lon: float) -> dict:
             if tc is not None and rh is not None
         ]
         return {
-            "provider": "open-meteo",
+            "provider": "open-meteo-customer" if customer else "open-meteo",
             "is_demo": False,
             "observed_at": datetime.fromisoformat(cur["time"]).replace(tzinfo=timezone.utc),
             "temperature_c": float(cur["temperature_2m"]),
             "relative_humidity": float(cur["relative_humidity_2m"]),
             "forecast": forecast,
-            "attribution": "Weather data: Open-Meteo.com (CC BY 4.0)",
+            "attribution": ATTRIBUTION,
         }
+    except httpx.HTTPStatusError as e:  # message would contain the URL (and key): keep only the status
+        raise WeatherUnavailable(f"open-meteo: HTTP {e.response.status_code}") from None
     except (httpx.HTTPError, KeyError, ValueError, TypeError) as e:
-        raise WeatherUnavailable(f"open-meteo: {e.__class__.__name__}: {e}") from e
+        raise WeatherUnavailable(f"open-meteo: {e.__class__.__name__}") from None
 
 
 def demo_weather(lat: float, lon: float, now: datetime | None = None) -> dict:
@@ -89,10 +106,19 @@ def demo_weather(lat: float, lon: float, now: datetime | None = None) -> dict:
 
 
 def get_weather(lat: float, lon: float, provider: str | None = None) -> dict:
-    provider = provider or get_settings().weather_provider
+    s = get_settings()
+    provider = provider or s.weather_provider
+    if s.env == "production" and provider in ("demo", "open-meteo"):
+        raise WeatherUnavailable(f"{provider}: not permitted in production")
     if provider == "demo":
         return demo_weather(lat, lon)
-    return fetch_open_meteo(lat, lon)
+    if provider == "disabled":
+        raise WeatherUnavailable("weather: no provider configured")
+    if provider == "open-meteo-customer":
+        return fetch_open_meteo(lat, lon, customer=True)
+    if provider == "open-meteo":
+        return fetch_open_meteo(lat, lon)
+    raise WeatherUnavailable("weather: unknown provider")
 
 
 def _species_groups(db: Session, farm: Farm) -> list[str]:

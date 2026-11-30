@@ -24,3 +24,12 @@ ml/runs/
 *.pth
 .DS_Store
 dump.rdb
+
+# Deployment settings / secrets (examples only are committed)
+deploy/prod.env
+deploy/secrets/
+# Backups and generated reports
+backups/
+*.dump
+*.enc
+sbom*.json

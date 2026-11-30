@@ -1,0 +1,2 @@
+# False positive: prose in docs/PILOT_VALIDATION.md line 63 (a list of operator prerequisites), not a credential.
+033b79d993b77aec85f6ab1e44786bd0ca9d3080:docs/PILOT_VALIDATION.md:generic-api-key:63

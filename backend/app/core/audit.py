@@ -84,3 +84,26 @@ def verify_chain(db: Session) -> dict:
             return {"valid": False, "checked": count, "broken_at_seq": ev.seq, "reason": "content hash mismatch"}
         prev = ev.hash
     return {"valid": True, "checked": count, "head": prev}
+
+
+def record_separately(*, action: str, entity_type: str, entity_id=None, actor_id=None, actor_role: str | None = None,
+                      farm_id=None, details: dict | None = None) -> None:
+    """Append an audit event in its own transaction (used for reads, which do not commit a session).
+    Failures are logged, never raised to the caller, and never include the details payload."""
+    import logging
+    from types import SimpleNamespace
+
+    from app.core.db import SessionLocal
+    from app.models.enums import Role
+
+    db = SessionLocal()
+    try:
+        actor = SimpleNamespace(id=actor_id, role=Role(actor_role)) if actor_id and actor_role else None
+        record(db, action=action, entity_type=entity_type, entity_id=entity_id, actor=actor, farm_id=farm_id,
+               details=details)
+        db.commit()
+    except Exception as e:
+        db.rollback()
+        logging.getLogger("maaducare.audit").error("audit write failed for %s: %s", action, e.__class__.__name__)
+    finally:
+        db.close()

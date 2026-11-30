@@ -50,7 +50,8 @@ def test_2_to_5_record_upload_process_result_history(client, make_farmer, walkin
     assert done.status_code == 200, done.text
     m = done.json()
     assert m["upload_status"] == "stored" and len(m["sha256"]) == 64
-    assert m["detected_mime"] == "video/mp4" and 9 <= m["duration_s"] <= 11
+    # The API only sniffs magic bytes; duration is measured later by the media sandbox.
+    assert m["detected_mime"] == "video/mp4" and m["duration_s"] is None
     assert client.get(f"/api/v1/recordings/{rec['id']}", headers=f["headers"]).json()["status"] == "UPLOADING"
 
     sub = client.post(f"/api/v1/recordings/{rec['id']}/submit", headers=f["headers"])
@@ -67,6 +68,7 @@ def test_2_to_5_record_upload_process_result_history(client, make_farmer, walkin
     assert modules["triage"]["details"]["level"] == "contact_vet"
     assert all(r["limitations"] for r in out["results"])
     media = out["media"][0]
+    assert 9 <= media["duration_s"] <= 11
     assert media["preview_url"] and media["thumb_url"]
     assert client.get(media["thumb_url"]).status_code == 200
 
@@ -131,9 +133,9 @@ def test_mediarecorder_style_webm_without_duration_header(client, make_farmer, s
     rec = new_recording(client, f, a["id"], "mobility")
     _, done = upload_file(client, f["headers"], rec["id"], streamed_webm)
     assert done.status_code == 200, done.text
-    assert 6 <= done.json()["duration_s"] <= 7
     client.post(f"/api/v1/recordings/{rec['id']}/submit", headers=f["headers"])
     out = client.get(f"/api/v1/recordings/{rec['id']}", headers=f["headers"]).json()
+    assert 6 <= out["media"][0]["duration_s"] <= 7  # measured from packets inside the media sandbox
     checks = {c["id"]: c for c in next(r for r in out["results"] if r["module"] == "recording_suitability")["details"]["checks"]}
     assert checks["duration_ok"]["passed"] is True
 

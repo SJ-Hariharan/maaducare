@@ -41,13 +41,25 @@ def create_access_token(user_id: uuid.UUID, role: str, version: int = 0) -> str:
     return jwt.encode(payload, s.secret_key, algorithm="HS256")
 
 
+def _keys() -> list[str]:
+    """Current key first; the previous key (if configured) is accepted for verification during rotation."""
+    s = get_settings()
+    return [k for k in (s.secret_key, s.secret_key_previous) if k]
+
+
 def decode_access_token(token: str) -> dict:
-    return jwt.decode(token, get_settings().secret_key, algorithms=["HS256"], options={"require": ["exp", "sub"]})
+    last: Exception | None = None
+    for key in _keys():
+        try:
+            return jwt.decode(token, key, algorithms=["HS256"], options={"require": ["exp", "sub"]})
+        except jwt.InvalidSignatureError as e:
+            last = e
+    raise last or jwt.InvalidTokenError("no key")
 
 
-def _media_sig(asset_id: str, user_id: str, exp: int, variant: str) -> str:
+def _media_sig(asset_id: str, user_id: str, exp: int, variant: str, key: str | None = None) -> str:
     msg = f"media:{asset_id}:{user_id}:{exp}:{variant}".encode()
-    return hmac.new(get_settings().secret_key.encode(), msg, hashlib.sha256).hexdigest()
+    return hmac.new((key or get_settings().secret_key).encode(), msg, hashlib.sha256).hexdigest()
 
 
 def sign_media_url(asset_id: uuid.UUID, user_id: uuid.UUID, variant: str = "original") -> str:
@@ -58,6 +70,7 @@ def sign_media_url(asset_id: uuid.UUID, user_id: uuid.UUID, variant: str = "orig
 
 
 def verify_media_signature(asset_id: str, user_id: str, exp: int, variant: str, sig: str) -> bool:
-    if exp < int(time.time()):
+    now = int(time.time())
+    if exp < now or exp > now + get_settings().media_url_seconds + 60:  # no far-future links
         return False
-    return hmac.compare_digest(_media_sig(asset_id, user_id, exp, variant), sig)
+    return any(hmac.compare_digest(_media_sig(asset_id, user_id, exp, variant, k), sig) for k in _keys())

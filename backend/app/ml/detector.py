@@ -15,13 +15,20 @@ SCORE_MIN = 0.4
 
 _model = None
 _reason: str | None = None
+_enabled: bool | None = None  # set by the media sandbox (which has no app configuration)
+
+
+def configure(enabled: bool) -> None:
+    global _enabled
+    _enabled = enabled
 
 
 def _load():
     global _model, _reason
     if _model is not None or _reason is not None:
         return
-    if not get_settings().ml_enabled:
+    enabled = _enabled if _enabled is not None else get_settings().ml_enabled
+    if not enabled:
         _reason = "ml_disabled_by_config"
         return
     try:

@@ -4,3 +4,4 @@ from app.models.evidence import EvidenceFlag, EvidenceItem, InsuranceCase, Revie
 from app.models.health import BodyConditionScore, HealthObservation, TriageAssessment, VeterinaryRecord  # noqa: F401
 from app.models.media import AnalysisResult, MediaAsset, ProcessingJob, RecordingSession  # noqa: F401
 from app.models.system import AuditEvent, EnvironmentalAlert, Notification, WeatherObservation  # noqa: F401
+from app.models.privacy import LegalHold, PrivacyRequest  # noqa: F401

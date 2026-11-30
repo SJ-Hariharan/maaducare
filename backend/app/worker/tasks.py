@@ -49,70 +49,72 @@ def _result(db, rec, module, version, status, summary, details=None, limitations
     return r
 
 
+def _reject_asset(db, asset, reason: str) -> None:
+    """Unparseable or out-of-limits file: mark it rejected. Bytes are kept only if they are insurance evidence."""
+    from app.models import EvidenceItem
+
+    asset.upload_status = UploadStatus.rejected
+    asset.rejection_reason = reason[:200]
+    held = db.execute(sa.select(EvidenceItem.id).where(EvidenceItem.media_asset_id == asset.id)).first()
+    if not held:
+        asset.deleted_at = datetime.now(timezone.utc)  # bytes purged by storage_ops.purge_deleted
+
+
 def _process_asset(db, rec, asset) -> dict:
+    """All parsing of the untrusted file happens in the media sandbox (app/sandbox); this process only moves
+    bytes and records the sandbox's JSON result."""
+    from app.core.config import get_settings
+    from app.core.storage import materialize
+    from app.sandbox.limits import SandboxError
+    from app.sandbox.runner import MAX_PREVIEW_BYTES, MAX_THUMB_BYTES, analyze_file
+
     storage = get_storage()
-    path = storage.local_path(asset.storage_key)
-    if not path.exists():
+    if not storage.exists(asset.storage_key):
         raise FileNotFoundError(f"stored media missing for asset {asset.id}")
-    if asset.kind == MediaKind.video:
+    with materialize(storage, asset.storage_key) as path:
         try:
-            info = asset.media_info or m.probe(path)
-        except m.ProbeError as e:
-            raise PermanentError(str(e)) from e
-        frames = m.extract_frames(path, info.get("duration_s"))
-        if not frames:
-            raise PermanentError("no_frames_decoded")
-        preview_key = f"derived/{asset.id}/preview.mp4"
-        if not storage.exists(preview_key):
-            storage.local_path(preview_key).parent.mkdir(parents=True, exist_ok=True)
-            m.make_preview_mp4(path, storage.local_path(preview_key))
-    else:
-        img = m.load_image(path)
-        if img is None:
-            raise PermanentError("image_not_decodable")
-        frames = [img]
-        info = asset.media_info or {"width": img.shape[1], "height": img.shape[0]}
+            res = analyze_file(path, asset.kind.value, asset.detected_mime, ml=get_settings().ml_enabled)
+        except SandboxError as e:
+            raise RuntimeError(f"media sandbox: {e}") from e  # transient -> retried
+    try:
+        if not res.ok:
+            if res.data.get("transient"):
+                raise RuntimeError(f"media sandbox: {res.reason}")
+            _reject_asset(db, asset, res.reason or "unprocessable_media")
+            raise PermanentError(res.reason or "unprocessable_media")
+        info = res.data.get("info") or {}
+        details = res.data.get("details") or {}
+        if not isinstance(details.get("usable_frames"), int) or not isinstance(details.get("frames_analysed"), int):
+            raise RuntimeError("media sandbox: malformed details")
+        if asset.kind == MediaKind.video:
+            asset.media_info = {k: info.get(k) for k in ("format", "duration_s", "width", "height", "codec", "fps",
+                                                       "rotation", "has_audio", "creation_time", "bit_rate")}
+            asset.duration_s = info.get("duration_s")
+        asset.width, asset.height = info.get("width"), info.get("height")
+        ph = res.data.get("phash")
+        asset.phash = ph if isinstance(ph, str) and len(ph) == 16 and all(c in "0123456789abcdef" for c in ph) else None
+        derived = []
+        thumb = res.output("thumb", MAX_THUMB_BYTES)
+        if thumb:
+            storage.put_file(f"derived/{asset.id}/thumb.jpg", thumb, "image/jpeg")
+            derived.append("thumb")
+        preview = res.output("preview", MAX_PREVIEW_BYTES) if asset.kind == MediaKind.video else None
+        if preview:
+            storage.put_file(f"derived/{asset.id}/preview.mp4", preview, "video/mp4")
+            derived.append("preview")
+        asset.derived = derived
+        presence = res.data.get("presence") or {}
+    finally:
+        res.cleanup()
 
-    qualities = [m.frame_quality(f) for f in frames]
-    usable_idx = [i for i, q in enumerate(qualities) if q.usable]
-    key_idx = usable_idx[len(usable_idx) // 2] if usable_idx else len(frames) // 2
-    asset.phash = m.phash(frames[key_idx])
-    thumb_key = f"derived/{asset.id}/thumb.jpg"
-    storage.local_path(thumb_key).parent.mkdir(parents=True, exist_ok=True)
-    m.make_thumbnail(frames[key_idx], storage.local_path(thumb_key))
-    motion = m.motion_scores(frames) if asset.kind == MediaKind.video else []
-
-    issue_counts: dict[str, int] = {}
-    for q in qualities:
-        for i in q.issues:
-            issue_counts[i] = issue_counts.get(i, 0) + 1
-    usable_ratio = len(usable_idx) / len(frames)
-    status = ResultStatus.ok if usable_ratio >= 0.6 else (ResultStatus.warning if usable_idx else ResultStatus.inconclusive)
+    usable_ratio = details["usable_frames"] / max(details["frames_analysed"], 1)
+    status = ResultStatus.ok if usable_ratio >= 0.6 else (
+        ResultStatus.warning if details["usable_frames"] else ResultStatus.inconclusive)
     summary_key = {ResultStatus.ok: "quality.good", ResultStatus.warning: "quality.partly_usable",
                    ResultStatus.inconclusive: "quality.unusable"}[status]
-    details = {
-        "kind": asset.kind.value,
-        "frames_analysed": len(frames),
-        "usable_frames": len(usable_idx),
-        "usable_ratio": round(usable_ratio, 2),
-        "issue_counts": issue_counts,
-        "frames": [{"brightness": q.brightness, "contrast": q.contrast, "sharpness": q.sharpness, "issues": q.issues}
-                   for q in qualities],
-        "motion_scores": motion,
-        "median_motion": sorted(motion)[len(motion) // 2] if motion else None,
-        # p75 rather than median: variable-frame-rate phones and throttled recorders duplicate frames,
-        # which makes half the consecutive differences zero even when the animal is walking.
-        "motion_p75": sorted(motion)[(3 * len(motion)) // 4] if motion else None,
-        "duration_s": info.get("duration_s"),
-        "width": info.get("width"),
-        "height": info.get("height"),
-        "phash": asset.phash,
-        "thresholds": {"dark_mean": m.DARK_MEAN, "bright_mean": m.BRIGHT_MEAN, "blur_laplacian_var": m.BLUR_LAPLACIAN_VAR,
-                       "low_contrast_std": m.LOW_CONTRAST_STD},
-    }
     _result(db, rec, "media_quality", m.QUALITY_VERSION, status, summary_key, details,
             ["limit.quality_heuristics_not_validated", "limit.quality_not_health"], asset=asset)
-    return {"asset": asset, "frames": frames, "qualities": qualities, "details": details}
+    return {"asset": asset, "details": details, "presence": presence}
 
 
 def _suitability(rec, processed: list[dict]) -> tuple[ResultStatus, list[dict]]:
@@ -139,28 +141,26 @@ def _suitability(rec, processed: list[dict]) -> tuple[ResultStatus, list[dict]]:
 
 
 def _ml_presence(db, rec, processed):
-    """Optional experimental animal-presence detector; absence or failure never blocks processing."""
-    try:
-        from app.ml import detector
-    except Exception as e:  # pragma: no cover - import guard
-        detector = None
-        err = str(e)
-    if detector is None or not detector.available():
-        reason = detector.unavailable_reason() if detector else err
-        _result(db, rec, "animal_presence", "n/a", ResultStatus.not_run, "ml.not_available",
-                {"reason": reason}, ["limit.experimental_module"], classification="experimental")
-        return
-    try:
-        frames = [f for p in processed for f in p["frames"]][:12]
-        out = detector.detect_cattle(frames)
-        status = ResultStatus.ok if out["frames_with_animal"] > 0 else ResultStatus.warning
-        _result(db, rec, "animal_presence", detector.VERSION, status,
-                "ml.animal_seen" if out["frames_with_animal"] else "ml.animal_not_seen", out,
+    """Optional experimental animal-presence detector (run inside the sandbox); absence or failure never
+    blocks processing."""
+    outs = [p["presence"] for p in processed if p.get("presence")]
+    ok = [o for o in outs if o.get("status") == "ok"]
+    if ok:
+        frames_with = sum(int((o.get("result") or {}).get("frames_with_animal") or 0) for o in ok)
+        merged = {"frames_with_animal": frames_with, "per_asset": [o.get("result") for o in ok]}
+        _result(db, rec, "animal_presence", str(ok[0].get("version", "n/a"))[:20],
+                ResultStatus.ok if frames_with else ResultStatus.warning,
+                "ml.animal_seen" if frames_with else "ml.animal_not_seen", merged,
                 ["limit.experimental_module", "limit.detector_coco_not_indian_breeds"], classification="experimental")
-    except Exception as e:
-        log.exception("animal presence detector failed")
-        _result(db, rec, "animal_presence", getattr(detector, "VERSION", "n/a"), ResultStatus.error, "ml.failed",
-                {"error": str(e)[:300]}, ["limit.experimental_module"], classification="experimental")
+        return
+    err = next((o for o in outs if o.get("status") == "error"), None)
+    if err:
+        _result(db, rec, "animal_presence", "n/a", ResultStatus.error, "ml.failed",
+                {"error": str(err.get("error"))[:300]}, ["limit.experimental_module"], classification="experimental")
+        return
+    reason = next((o.get("reason") for o in outs if o.get("reason")), "ml_disabled_by_config")
+    _result(db, rec, "animal_presence", "n/a", ResultStatus.not_run, "ml.not_available",
+            {"reason": str(reason)[:200]}, ["limit.experimental_module"], classification="experimental")
 
 
 def run_pipeline(db, rec: RecordingSession, job_id=None) -> RecordingStatus:
@@ -258,12 +258,20 @@ def process_recording(recording_id: str, job_id: str) -> str:
             db.commit()
             return final.value
         except PermanentError as e:
+            rejected = [(a.id, a.upload_status, a.rejection_reason, a.deleted_at) for a in rec.media
+                        if a.upload_status == UploadStatus.rejected]
             db.rollback()
+            for aid, st, reason, deleted in rejected:  # keep the asset rejection across the rollback
+                a = db.get(MediaAsset, aid)
+                a.upload_status, a.rejection_reason, a.deleted_at = st, reason, deleted
             job.status = JobStatus.failed
             job.last_error = f"permanent: {e}"
             job.finished_at = datetime.now(timezone.utc)
             _finish(db, rec, job, RecordingStatus.FAILED, detail=str(e))
             db.commit()
+            from app.services.storage_ops import purge_deleted
+
+            purge_deleted(db)  # rejected, non-evidence files: remove bytes now (sweeper retries on failure)
             return "failed"
         except Exception as e:
             db.rollback()

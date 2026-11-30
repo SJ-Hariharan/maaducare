@@ -80,6 +80,11 @@ class MediaAsset(IdMixin, TimestampMixin, Base):
     longitude: Mapped[float | None]
     stored_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
     deleted_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
+    # Set once the original and every derived object are gone from storage. deleted_at without purged_at
+    # means a purge is pending (retried by the worker sweeper) — see app/services/storage_ops.py.
+    purged_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
+    # Derived variants written by processing (["thumb", "preview"]); NULL for rows processed before 2026-11-27.
+    derived: Mapped[list | None] = mapped_column(sa.JSON)
 
     recording: Mapped[RecordingSession | None] = relationship(back_populates="media")
 

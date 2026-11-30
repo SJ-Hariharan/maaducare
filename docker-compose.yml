@@ -1,19 +1,25 @@
-# Local/demo deployment. Production needs TLS, backups, secrets management and an S3-compatible
-# media store — see docs/DEPLOYMENT.md.
+# LOCAL DEVELOPMENT / DEMO PROFILE ONLY. Not a production deployment:
+#   * MC_ENV is forced to development (production startup checks are skipped),
+#   * default database password, no Redis password, no TLS, local media volume, inline-capable config.
+# These defaults are rejected by the production configuration checks (`python -m app.cli check-config`).
+# Production topology: deploy/compose.prod.yml + docs/DEPLOYMENT.md.
 name: maaducare
 x-backend-env: &backend-env
-  MC_ENV: ${MC_ENV:-development}
+  MC_ENV: development
   MC_SECRET_KEY: ${MC_SECRET_KEY:?set MC_SECRET_KEY in .env}
   MC_DATABASE_URL: postgresql+psycopg://maaducare:${POSTGRES_PASSWORD:-maaducare}@db:5432/maaducare
   MC_REDIS_URL: redis://redis:6379/0
+  MC_STORAGE_BACKEND: local
   MC_STORAGE_ROOT: /data/storage
-  MC_WEATHER_PROVIDER: ${MC_WEATHER_PROVIDER:-open-meteo}
+  MC_UPLOAD_STAGING_DIR: /data/staging
+  MC_MEDIA_SANDBOX: subprocess
+  MC_WEATHER_PROVIDER: ${MC_WEATHER_PROVIDER:-demo}
   MC_CORS_ORIGINS: '["http://localhost:8080"]'
 
 services:
   db:
     restart: unless-stopped
-    image: postgres:16-alpine
+    image: postgres:16-alpine@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d
     environment:
       POSTGRES_USER: maaducare
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-maaducare}
@@ -25,14 +31,14 @@ services:
       retries: 10
   redis:
     restart: unless-stopped
-    image: redis:7-alpine
+    image: redis:7.4-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
     command: ["redis-server", "--appendonly", "yes"]
     volumes: [redisdata:/data]
   api:
     restart: unless-stopped
     build: ./backend
     environment: *backend-env
-    command: sh -c "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000 --proxy-headers"
+    command: sh -c "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000 --no-access-log --no-proxy-headers"
     volumes: [media:/data/storage]
     depends_on:
       db: {condition: service_healthy}
@@ -56,7 +62,7 @@ services:
   web:
     restart: unless-stopped
     build: ./frontend
-    ports: ["8080:80"]
+    ports: ["127.0.0.1:8080:8080"]   # localhost only
     depends_on:
       api: {condition: service_healthy}
 

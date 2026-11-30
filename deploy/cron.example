@@ -1,0 +1,11 @@
+# /etc/cron.d/maaducare — example host schedule (operator adjusts times and paths). All times IST.
+SHELL=/bin/sh
+C="docker compose -f /opt/maaducare/deploy/compose.prod.yml --env-file /opt/maaducare/deploy/prod.env"
+# hourly heat-stress advisories (only does work when a licensed weather provider is configured)
+5 * * * *   root $C exec -T api python -m app.cli heat-sweep >> /var/log/maaducare/heat.log 2>&1
+# nightly encrypted backup + retention, then copy off-host (see docs/BACKUP_RESTORE.md)
+30 1 * * *  root $C run --rm backup >> /var/log/maaducare/backup.log 2>&1
+# daily audit-chain head export for external anchoring
+45 1 * * *  root $C exec -T api python -m app.cli audit-anchor > /var/lib/maaducare/audit-anchor-$(date +\%F).json
+# weekly storage reconciliation report
+0 3 * * 0   root $C exec -T api python -m app.cli storage-reconcile >> /var/log/maaducare/reconcile.log 2>&1

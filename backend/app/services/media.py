@@ -1,7 +1,10 @@
 """Media validation and processing primitives (owner: Member 1 / Member 2).
 
-All heavy work here runs in the background worker, except ``sniff`` and ``probe`` which are bounded
-(read a few bytes / ffprobe with a timeout) and are used at upload completion for immediate feedback.
+Only ``sniff`` (a byte-prefix comparison) runs in the API process. Everything that parses untrusted
+content — ffprobe, ffmpeg, OpenCV decoding — runs inside the media sandbox (app/sandbox/), never in the
+API and never in the worker's own process. Every ffmpeg/ffprobe call is restricted to the ``file``
+protocol and to the demuxer that matches the sniffed container, so a crafted file cannot make ffmpeg
+open network URLs, playlists or other local files.
 """
 from __future__ import annotations
 
@@ -52,17 +55,29 @@ ALLOWED_IMAGE = {"image/jpeg", "image/png", "image/webp"}
 ALLOWED_VIDEO = {"video/mp4", "video/webm", "video/quicktime", "video/3gpp"}
 
 
+# Demuxer forced per sniffed container (never ffmpeg auto-detection, which also knows hls/concat/...).
+INPUT_FORMAT = {"video/webm": "matroska", "video/mp4": "mov", "video/quicktime": "mov", "video/3gpp": "mov"}
+
+
+def input_args(fmt: str | None) -> list[str]:
+    args = ["-protocol_whitelist", "file"]
+    if fmt:
+        args += ["-f", fmt]
+    return args
+
+
 class ProbeError(Exception):
     pass
 
 
-def probe(path: Path, timeout: int = 20) -> dict:
+def probe(path: Path, timeout: int = 20, fmt: str | None = None) -> dict:
     """ffprobe summary: duration, dimensions, codec, fps, creation_time tag."""
     if shutil.which("ffprobe") is None:
         raise ProbeError("ffprobe_not_installed")
     try:
         out = subprocess.run(
-            ["ffprobe", "-v", "error", "-print_format", "json", "-show_format", "-show_streams", str(path)],
+            ["ffprobe", "-v", "error", *input_args(fmt), "-print_format", "json", "-show_format", "-show_streams",
+             str(path)],
             capture_output=True, timeout=timeout, check=True,
         ).stdout
         data = json.loads(out)
@@ -72,10 +87,10 @@ def probe(path: Path, timeout: int = 20) -> dict:
     if not vstreams:
         raise ProbeError("no_video_stream")
     v = vstreams[0]
-    fmt = data.get("format", {})
-    duration = _float(fmt.get("duration")) or _float(v.get("duration"))
+    fmt_info = data.get("format", {})
+    duration = _float(fmt_info.get("duration")) or _float(v.get("duration"))
     if duration is None:
-        duration = _duration_by_packets(path, timeout)  # MediaRecorder WebM files often omit duration
+        duration = _duration_by_packets(path, timeout, fmt)  # MediaRecorder WebM files often omit duration
     fps = None
     if v.get("avg_frame_rate") and v["avg_frame_rate"] != "0/0":
         n, d = v["avg_frame_rate"].split("/")
@@ -85,7 +100,7 @@ def probe(path: Path, timeout: int = 20) -> dict:
         if "rotation" in sd:
             rotation = int(sd["rotation"])
     return {
-        "format": fmt.get("format_name"),
+        "format": fmt_info.get("format_name"),
         "duration_s": round(duration, 2) if duration else None,
         "width": v.get("width"),
         "height": v.get("height"),
@@ -93,8 +108,8 @@ def probe(path: Path, timeout: int = 20) -> dict:
         "fps": fps,
         "rotation": rotation,
         "has_audio": any(s.get("codec_type") == "audio" for s in data.get("streams", [])),
-        "creation_time": (fmt.get("tags") or {}).get("creation_time"),
-        "bit_rate": _float(fmt.get("bit_rate")),
+        "creation_time": (fmt_info.get("tags") or {}).get("creation_time"),
+        "bit_rate": _float(fmt_info.get("bit_rate")),
     }
 
 
@@ -105,10 +120,10 @@ def _float(x) -> float | None:
         return None
 
 
-def _duration_by_packets(path: Path, timeout: int) -> float | None:
+def _duration_by_packets(path: Path, timeout: int, fmt: str | None = None) -> float | None:
     try:
         out = subprocess.run(
-            ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "packet=pts_time",
+            ["ffprobe", "-v", "error", *input_args(fmt), "-select_streams", "v:0", "-show_entries", "packet=pts_time",
              "-of", "csv=p=0", str(path)],
             capture_output=True, timeout=timeout, check=True, text=True,
         ).stdout
@@ -124,13 +139,15 @@ def _duration_by_packets(path: Path, timeout: int) -> float | None:
         return None
 
 
-def extract_frames(path: Path, duration_s: float | None, max_frames: int = 12, width: int = 640) -> list[np.ndarray]:
+def extract_frames(path: Path, duration_s: float | None, max_frames: int = 12, width: int = 640,
+                   fmt: str | None = None) -> list[np.ndarray]:
     """Evenly sampled frames via ffmpeg (handles rotation metadata and every container ffmpeg reads)."""
     dur = max(duration_s or 10.0, 0.5)
     rate = min(4.0, max_frames / dur)
     with tempfile.TemporaryDirectory(prefix="mc_frames_") as tmp:
         subprocess.run(
-            ["ffmpeg", "-v", "error", "-nostdin", "-i", str(path), "-vf", f"fps={rate:.4f},scale={width}:-2",
+            ["ffmpeg", "-v", "error", "-nostdin", "-threads", "2", *input_args(fmt), "-i", str(path),
+             "-vf", f"fps={rate:.4f},scale={width}:-2",
              "-frames:v", str(max_frames), "-q:v", "3", f"{tmp}/f_%03d.jpg"],
             capture_output=True, timeout=120, check=True,
         )
@@ -167,11 +184,11 @@ def load_image(path: Path, width: int = 640) -> np.ndarray | None:
     return img
 
 
-def make_preview_mp4(src: Path, dst: Path) -> bool:
+def make_preview_mp4(src: Path, dst: Path, fmt: str | None = None) -> bool:
     """H.264 preview for cross-browser playback (Safari cannot play every WebM). Original is kept as evidence."""
     try:
         subprocess.run(
-            ["ffmpeg", "-v", "error", "-nostdin", "-y", "-i", str(src), "-vf", "scale='min(854,iw)':-2",
+            ["ffmpeg", "-v", "error", "-nostdin", "-y", "-threads", "2", *input_args(fmt), "-i", str(src), "-vf", "scale='min(854,iw)':-2",
              "-c:v", "libx264", "-preset", "veryfast", "-crf", "28", "-pix_fmt", "yuv420p", "-an",
              "-movflags", "+faststart", str(dst)],
             capture_output=True, timeout=180, check=True,

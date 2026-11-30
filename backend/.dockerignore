@@ -1,6 +1,11 @@
 .venv
 var
 .env
+.env.*
 tests
 __pycache__
 *.pyc
+.pytest_cache
+*.egg-info
+dump.rdb
+requirements-dev.lock

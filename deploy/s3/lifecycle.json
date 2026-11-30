@@ -1,0 +1,17 @@
+{
+  "Rules": [
+    {
+      "ID": "abort-and-expire-staged-upload-chunks",
+      "Filter": {"Prefix": "incoming/"},
+      "Status": "Enabled",
+      "AbortIncompleteMultipartUpload": {"DaysAfterInitiation": 2},
+      "Expiration": {"Days": 3}
+    },
+    {
+      "ID": "expire-noncurrent-versions-PROPOSAL-operator-decides-days",
+      "Filter": {"Prefix": ""},
+      "Status": "Enabled",
+      "NoncurrentVersionExpiration": {"NoncurrentDays": 35}
+    }
+  ]
+}

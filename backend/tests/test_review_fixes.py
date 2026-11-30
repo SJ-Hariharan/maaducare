@@ -172,8 +172,20 @@ def test_undecodable_image_with_valid_magic_bytes_is_rejected(client, make_farme
     rec = new_recording(client, f, animal["id"], "identity")
     fake = tmp_path / "fake.jpg"
     fake.write_bytes(b"\xff\xd8\xff\xe0" + b"\x00JFIF" + b"garbage" * 500)
-    _, done = upload_file(client, f["headers"], rec["id"], fake, kind="image", mime="image/jpeg")
-    assert done.status_code == 422 and done.json()["detail"] == "image_unreadable"
+    mid, done = upload_file(client, f["headers"], rec["id"], fake, kind="image", mime="image/jpeg")
+    # The API only checks magic bytes; decoding happens in the media sandbox during processing.
+    assert done.status_code == 200, done.text
+    client.post(f"/api/v1/recordings/{rec['id']}/submit", headers=f["headers"])
+    out = client.get(f"/api/v1/recordings/{rec['id']}", headers=f["headers"]).json()
+    assert out["status"] == "FAILED" and out["status_detail"] == "image_unreadable"
+    assert out["jobs"][-1]["attempts"] == 1  # permanent: not retried
+    from app.core.db import SessionLocal
+    from app.models import MediaAsset
+
+    with SessionLocal() as db:
+        a = db.get(MediaAsset, uuid.UUID(mid))
+        assert a.upload_status.value == "rejected" and a.rejection_reason == "image_unreadable"
+        assert a.deleted_at is not None and a.purged_at is not None  # not evidence: bytes removed
 
 
 def test_password_change_and_sign_out_everywhere_revoke_tokens(client, make_farmer):
@@ -195,17 +207,17 @@ def test_password_change_and_sign_out_everywhere_revoke_tokens(client, make_farm
 
 def test_login_limit_per_phone_across_addresses_and_no_entries_for_checks(client, make_farmer):
     from app.api import auth
+    from app.core import ratelimit
 
-    auth._attempts.clear()
     f = make_farmer()
-    for i in range(auth.MAX_ATTEMPTS_PER_PHONE):
-        auth._attempts[f"{f['phone']}|10.0.0.{i}"]  # noqa: B018 - simulate distinct client addresses
-        auth._record_failure(f"{f['phone']}|10.0.0.{i}", f"phone|{f['phone']}")
+    for i in range(auth.MAX_ATTEMPTS_PER_PHONE):  # failures from distinct client addresses
+        for k in auth._login_keys(f["phone"], f"10.0.0.{i}"):
+            ratelimit.hit(k, auth.WINDOW_S)
     r = client.post("/api/v1/auth/login", json={"phone": f["phone"], "password": "secret-pass-1"})
     assert r.status_code == 429
-    auth._attempts.clear()
-    assert not auth._rate_limited("never-seen")
-    assert "never-seen" not in auth._attempts
+    before = ratelimit.memory_limiter().size()
+    assert not ratelimit.is_limited("never-seen", 1, 60)
+    assert ratelimit.memory_limiter().size() == before  # checking never creates entries
 
 
 def test_erasure_notification_does_not_copy_phone(client, make_farmer, make_staff):

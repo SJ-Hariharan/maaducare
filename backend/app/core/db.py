@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import uuid
 from collections.abc import Iterator
 from datetime import datetime, timezone
@@ -38,11 +39,18 @@ class TimestampMixin:
 
 
 _engine = None
+_engine_pid: int | None = None
 _SessionLocal: sessionmaker | None = None
 
 
 def get_engine():
-    global _engine, _SessionLocal
+    """Per-process engine. RQ forks a work-horse per job: a forked child must never reuse the parent's pooled
+    connections (interleaved use of one socket corrupts the protocol — "prepared statement already exists",
+    "server closed the connection"). The child builds its own engine and never touches the inherited pool,
+    so no lock held by another thread at fork time can deadlock it."""
+    global _engine, _engine_pid, _SessionLocal
+    if _engine is not None and _engine_pid != os.getpid():
+        _engine, _SessionLocal = None, None  # inherited from the parent: abandon, do not use or dispose
     if _engine is None:
         url = get_settings().database_url
         kwargs = {"pool_pre_ping": True, "future": True}
@@ -54,6 +62,7 @@ def get_engine():
             def _fk_on(dbapi_conn, _):  # pragma: no cover - sqlite only
                 dbapi_conn.execute("PRAGMA foreign_keys=ON")
         _SessionLocal = sessionmaker(bind=_engine, expire_on_commit=False, future=True)
+        _engine_pid = os.getpid()
     return _engine
 
 
@@ -67,7 +76,7 @@ def reset_engine() -> None:
 
 
 def SessionLocal() -> Session:
-    get_engine()
+    get_engine()  # also replaces an engine inherited across fork
     assert _SessionLocal is not None
     return _SessionLocal()
 

@@ -1,0 +1,36 @@
+# TLS edge. Automatic HTTPS (ACME) for {$MC_DOMAIN}; HTTP redirects to HTTPS.
+# Validate before use:  docker run --rm -v "$PWD/deploy/Caddyfile:/etc/caddy/Caddyfile:ro" -e MC_DOMAIN=x.example -e MC_ACME_EMAIL=ops@example.org caddy:2.10-alpine caddy validate --config /etc/caddy/Caddyfile
+{
+	email {$MC_ACME_EMAIL}
+	servers {
+		protocols h1 h2
+	}
+}
+
+{$MC_DOMAIN} {
+	encode zstd gzip
+	request_body {
+		max_size 6MB
+	}
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		-Server
+	}
+	reverse_proxy web:8080 {
+		header_up X-Forwarded-For {remote_host}
+	}
+	log {
+		output stdout
+		format filter {
+			wrap json
+			fields {
+				request>uri query {
+					replace sig REDACTED
+					replace u REDACTED
+				}
+				request>headers>Authorization delete
+				request>headers>Cookie delete
+			}
+		}
+	}
+}

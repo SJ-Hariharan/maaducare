@@ -35,7 +35,15 @@ FIXTURES.mkdir(exist_ok=True)
 
 @pytest.fixture(autouse=True)
 def fresh_db():
+    from app.core import ratelimit
+
+    ratelimit.memory_limiter()._hits.clear()
+    import shutil
+
     get_settings.cache_clear()
+    # Storage starts empty, like the database. Use the configured root: this module is imported twice
+    # (as "conftest" and "tests.conftest"), each import with its own _TMP.
+    shutil.rmtree(get_settings().storage_root, ignore_errors=True)
     reset_engine()
     eng = get_engine()
     if eng.dialect.name == "postgresql":

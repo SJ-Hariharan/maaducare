@@ -1,13 +1,11 @@
 from __future__ import annotations
 
-import time
-from collections import defaultdict, deque
-
 import sqlalchemy as sa
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy.orm import Session
 
-from app.core import audit
+from app.core import audit, ratelimit
+from app.core.config import get_settings
 from app.core.db import get_db
 from app.core.deps import get_current_user
 from app.core.security import create_access_token, hash_password, verify_password
@@ -19,41 +17,24 @@ from app.schemas.common import (ConsentIn, ConsentOut, LoginIn, PasswordChangeIn
 router = APIRouter(prefix="/auth", tags=["auth"])
 NOTICE_VERSION = "2026-11-v1"
 
-# Simple per-process sliding-window limiter for login attempts. A multi-instance deployment should
-# move this to Redis (docs/KNOWN_LIMITATIONS.md).
-_attempts: dict[str, deque] = defaultdict(deque)
-MAX_ATTEMPTS, WINDOW_S = 8, 300
+# Shared sliding-window limits (Redis across API instances; per-process fallback): app/core/ratelimit.py
+MAX_ATTEMPTS, WINDOW_S = 8, 300  # failed logins per phone+client address
+MAX_ATTEMPTS_PER_PHONE = 20  # failed logins per phone from any address (credential stuffing on one account)
+REGISTER_WINDOW_S = 3600
+MAX_PASSWORD_CHANGE_FAILURES, PASSWORD_WINDOW_S = 5, 900
 _DUMMY_HASH = hash_password("not-a-real-password-placeholder")
 
 
-MAX_ATTEMPTS_PER_PHONE = 20  # across all client addresses: limits credential stuffing on one account
-_MAX_KEYS = 50_000
-
-
-def _rate_limited(key: str, limit: int = MAX_ATTEMPTS) -> bool:
-    now = time.monotonic()
-    q = _attempts.get(key)  # .get(): checking must not create entries
-    if q is None:
-        return False
-    while q and now - q[0] > WINDOW_S:
-        q.popleft()
-    if not q:
-        _attempts.pop(key, None)
-        return False
-    return len(q) >= limit
-
-
-def _record_failure(*keys: str) -> None:
-    if len(_attempts) > _MAX_KEYS:  # bound memory: drop entries whose window has passed
-        now = time.monotonic()
-        for k in [k for k, q in _attempts.items() if not q or now - q[-1] > WINDOW_S]:
-            _attempts.pop(k, None)
-    for k in keys:
-        _attempts[k].append(time.monotonic())
+def _login_keys(phone: str, ip: str) -> tuple[str, str]:
+    return f"login:{phone}|{ip}", f"login-phone:{phone}"
 
 
 @router.post("/register", response_model=TokenOut, status_code=201)
-def register(body: RegisterIn, db: Session = Depends(get_db)):
+def register(body: RegisterIn, request: Request, db: Session = Depends(get_db)):
+    reg_key = f"register:{ratelimit.client_ip(request)}"
+    if ratelimit.is_limited(reg_key, get_settings().register_limit_per_ip_hour, REGISTER_WINDOW_S):
+        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "too_many_attempts")
+    ratelimit.hit(reg_key, REGISTER_WINDOW_S)
     if not body.consent_data_storage:
         raise HTTPException(422, "consent_data_storage_required")
     if db.execute(sa.select(User.id).where(User.phone == body.phone)).first():
@@ -76,16 +57,17 @@ def register(body: RegisterIn, db: Session = Depends(get_db)):
 @router.post("/login", response_model=TokenOut)
 def login(body: LoginIn, request: Request, db: Session = Depends(get_db)):
     phone = body.phone.replace(" ", "").replace("-", "")
-    key = f"{phone}|{request.client.host if request.client else '-'}"
-    phone_key = f"phone|{phone}"
-    if _rate_limited(key) or _rate_limited(phone_key, MAX_ATTEMPTS_PER_PHONE):
+    key, phone_key = _login_keys(phone, ratelimit.client_ip(request))
+    if ratelimit.is_limited(key, MAX_ATTEMPTS, WINDOW_S) or \
+            ratelimit.is_limited(phone_key, MAX_ATTEMPTS_PER_PHONE, WINDOW_S):
         raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "too_many_attempts")
     user = db.execute(sa.select(User).where(User.phone == phone)).scalar()
     ok = verify_password(body.password, user.password_hash if user else _DUMMY_HASH)  # same Argon2 cost either way
     if user is None or not user.is_active or not ok:
-        _record_failure(key, phone_key)
+        ratelimit.hit(key, WINDOW_S)
+        ratelimit.hit(phone_key, WINDOW_S)
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid_credentials")
-    _attempts.pop(key, None)
+    ratelimit.reset(key)
     return TokenOut(access_token=create_access_token(user.id, user.role.value, user.token_version), user=UserOut.model_validate(user))
 
 
@@ -139,23 +121,28 @@ def set_consent(body: ConsentIn, user: User = Depends(get_current_user), db: Ses
 
 @router.post("/me/erasure-request", status_code=202)
 def erasure_request(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    """Records a data-erasure request for the grievance officer. Insurance evidence under an open case may
-    have to be retained; the officer completes erasure manually (docs/SECURITY_AND_PRIVACY.md)."""
-    audit.record(db, action="user.erasure_requested", entity_type="user", entity_id=user.id, actor=user)
-    from app.services import events
+    """Kept for older app versions: records a trackable erasure request (app/api/privacy.py). Insurance
+    evidence and anything under a legal hold may have to be retained; staff execute erasure after the
+    organisation's identity check (docs/PRIVACY_OPERATIONS.md)."""
+    from app.api.privacy import create_request
+    from app.models.privacy import PrivacyRequestKind
 
-    for admin_id in db.execute(sa.select(User.id).where(User.role == Role.platform_admin)).scalars():
-        events.notify(db, admin_id, kind="erasure_request", title="notif.erasure_request",
-                      params={"user_id": str(user.id)})  # no phone/name copied into notifications
+    req = create_request(db, user, PrivacyRequestKind.erasure, None)
+    audit.record(db, action="user.erasure_requested", entity_type="user", entity_id=user.id, actor=user)
     db.commit()
-    return {"status": "received"}
+    return {"status": "received", "request_id": str(req.id)}
 
 
 @router.post("/me/password", response_model=TokenOut)
 def change_password(body: PasswordChangeIn, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     """Changes the password and signs out every other device (older tokens stop working)."""
+    pw_key = f"password-change:{user.id}"
+    if ratelimit.is_limited(pw_key, MAX_PASSWORD_CHANGE_FAILURES, PASSWORD_WINDOW_S):
+        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "too_many_attempts")
     if not verify_password(body.current_password, user.password_hash):
+        ratelimit.hit(pw_key, PASSWORD_WINDOW_S)
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "wrong_current_password")
+    ratelimit.reset(pw_key)
     user.password_hash = hash_password(body.new_password)
     user.token_version += 1
     audit.record(db, action="user.password_change", entity_type="user", entity_id=user.id, actor=user)

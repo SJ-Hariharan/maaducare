@@ -1,0 +1,88 @@
+# CI: tests, type-check, build, migrations, dependency/container/secret scanning, SBOM.
+# Actions are pinned to commit SHAs (tag in the comment). Nothing here deploys anything.
+name: ci
+on:
+  push: {branches: [main]}
+  pull_request: {}
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    runs-on: ubuntu-24.04
+    services:
+      postgres:   # disposable CI database: the PostgreSQL test fixture drops and recreates its public schema
+        image: postgres:16-alpine
+        env: {POSTGRES_USER: ci, POSTGRES_PASSWORD: ci-only-password, POSTGRES_DB: maaducare_test}
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U ci" --health-interval 5s --health-retries 20
+      redis:
+        image: redis:7.4-alpine
+        ports: ["6379:6379"]
+    defaults: {run: {working-directory: backend}}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with: {python-version: "3.12"}
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg postgresql-client
+      - name: Install pinned, hash-verified dependencies
+        run: pip install --require-hashes --no-deps -r requirements-dev.lock && pip install --no-deps -e .
+      - name: Tests (SQLite)
+        run: python -m pytest
+      - name: Tests (PostgreSQL)
+        env: {MC_TEST_DATABASE_URL: "postgresql+psycopg://ci:ci-only-password@127.0.0.1:5432/maaducare_test"}
+        run: python -m pytest
+      - name: Migrations — upgrade, downgrade one step, upgrade, no model drift
+        env: {MC_ENV: development, MC_DATABASE_URL: "postgresql+psycopg://ci:ci-only-password@127.0.0.1:5432/maaducare_migrate"}
+        run: |
+          PGPASSWORD=ci-only-password createdb -h 127.0.0.1 -U ci maaducare_migrate
+          alembic upgrade head && alembic downgrade -1 && alembic upgrade head && alembic check
+      - name: Production config check rejects development defaults
+        env: {MC_ENV: production}
+        run: "! python -m app.cli check-config"
+      - name: Dependency vulnerabilities (pip-audit)
+        run: pip-audit -r requirements.lock --require-hashes --disable-pip --progress-spinner off
+
+  frontend:
+    runs-on: ubuntu-24.04
+    defaults: {run: {working-directory: frontend}}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1  # v7.1.0
+        with: {node-version: "22", cache: npm, cache-dependency-path: frontend/package-lock.json}
+      - run: npm ci --no-fund
+      - run: npm test
+      - run: npx tsc -b
+      - run: npm run build
+      - name: Production dependency audit (critical fails; known high/moderate tracked in PRODUCTION_READINESS.md)
+        run: npm audit --omit=dev --audit-level=critical
+
+  images:
+    runs-on: ubuntu-24.04
+    needs: [backend, frontend]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - run: docker build -t maaducare-api:ci backend && docker build -t maaducare-web:ci frontend
+      - name: Images run as non-root
+        run: |
+          test "$(docker image inspect -f '{{.Config.User}}' maaducare-api:ci)" = "10001:10001"
+          test "$(docker image inspect -f '{{.Config.User}}' maaducare-web:ci)" = "nginx"
+      - name: Container vulnerability scan (fail on fixable critical)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25  # v0.36.0
+        with: {image-ref: "maaducare-api:ci", severity: CRITICAL, ignore-unfixed: true, exit-code: "1"}
+      - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25  # v0.36.0
+        with: {image-ref: "maaducare-web:ci", severity: CRITICAL, ignore-unfixed: true, exit-code: "1"}
+      - name: SBOM (CycloneDX)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25  # v0.36.0
+        with: {image-ref: "maaducare-api:ci", format: cyclonedx, output: sbom-api.cdx.json}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with: {name: sbom, path: sbom-api.cdx.json}
+
+  repo-scan:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with: {fetch-depth: 0}
+      - name: Secrets, misconfiguration and lockfile vulnerabilities (trivy fs)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25  # v0.36.0
+        with: {scan-type: fs, scan-ref: ".", scanners: "secret,misconfig", severity: "HIGH,CRITICAL", exit-code: "1"}

@@ -564,3 +564,59 @@ class NotificationOut(ORM):
     link: str | None
     read_at: datetime | None
     created_at: datetime
+
+
+# ---------- privacy operations (docs/PRIVACY_OPERATIONS.md) ----------
+PrivacyKind = Literal["access", "correction", "erasure", "grievance", "consent", "other"]
+PrivacyStatus = Literal["received", "in_progress", "waiting_for_requester", "on_hold", "completed", "rejected"]
+
+
+class PrivacyRequestIn(BaseModel):
+    kind: PrivacyKind
+    details: str | None = Field(default=None, max_length=2000)
+
+
+class PrivacyRequestOut(ORM):
+    id: uuid.UUID
+    kind: PrivacyKind
+    status: PrivacyStatus
+    details: str | None
+    response_note: str | None
+    created_at: datetime
+    updated_at: datetime
+    due_at: datetime
+    completed_at: datetime | None
+
+
+class PrivacyRequestAdminOut(PrivacyRequestOut):
+    user_id: uuid.UUID
+    requester_role: str | None = None
+    overdue: bool = False
+    erasure_report: dict | None = None
+    active_holds: int = 0
+
+
+class PrivacyRequestPatch(BaseModel):
+    status: PrivacyStatus
+    response_note: str | None = Field(default=None, max_length=2000)
+
+
+class ErasureConfirmIn(BaseModel):
+    confirm: Literal["ERASE"]
+
+
+class LegalHoldIn(BaseModel):
+    scope: Literal["user", "farm", "animal", "insurance_case"]
+    scope_id: uuid.UUID
+    reason: str = Field(min_length=5, max_length=300)
+    reference: str | None = Field(default=None, max_length=120)
+
+
+class LegalHoldOut(ORM):
+    id: uuid.UUID
+    scope: Literal["user", "farm", "animal", "insurance_case"]
+    scope_id: uuid.UUID
+    reason: str
+    reference: str | None
+    created_at: datetime
+    released_at: datetime | None

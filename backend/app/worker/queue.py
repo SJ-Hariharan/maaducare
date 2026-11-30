@@ -120,6 +120,9 @@ def sweep_stale(db: Session, queued_grace_s: int = 120) -> list[uuid.UUID]:
             requeued.append(job.id)
     db.commit()
     _purge_stale_parts(db, now)
+    from app.services.storage_ops import purge_deleted
+
+    purge_deleted(db)
     return requeued
 
 
@@ -133,7 +136,7 @@ def _purge_stale_parts(db: Session, now: datetime, max_age_h: int = 48) -> int:
         MediaAsset.upload_status.in_([UploadStatus.pending, UploadStatus.uploading]),
         MediaAsset.updated_at < now - timedelta(hours=max_age_h))).scalars().all()
     for a in stale:
-        get_storage().delete(f"incoming/{a.id}.part")
+        get_storage().discard_part(str(a.id))
         a.upload_status, a.rejection_reason = UploadStatus.rejected, "upload_abandoned_48h"
     db.commit()
     return len(stale)

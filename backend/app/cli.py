@@ -4,6 +4,17 @@ seed-demo   Create clearly labelled DEMONSTRATION accounts (is_demo=True) for pr
             health results, recordings or analytics are created — those come only from real use of the app.
 heat-sweep  Refresh the heat-stress advisory for every farm with a location (run from cron, e.g. hourly).
 sweep       Run the job-recovery sweeper once.
+
+Operations (docs/OPERATIONS.md, docs/BACKUP_RESTORE.md):
+check-config        Validate configuration as production would (exit 1 with every problem listed).
+ops-check           Print monitoring metrics as JSON (no personal data).
+storage-reconcile   Compare database media rows with stored objects (read-only report).
+audit-anchor        Print the audit-chain head (seq, hash) for external write-once anchoring.
+backup-create | backup-verify DIR | backup-prune | restore-test DIR --target-db URL --target-storage DIR
+verify-restored     (internal, used by restore-test) audit chain + reconcile on the configured target.
+reapply-erasures    Re-run every erasure recorded in the erasure ledger (after restoring a backup).
+revoke-sessions ID [--deactivate]  Sign a user out everywhere (incident response); optionally deactivate.
+generate-backup-key Print a new random base64 backup key (store it in the secret manager, not with backups).
 """
 from __future__ import annotations
 
@@ -29,6 +40,10 @@ DEMO_USERS = [
 
 
 def seed_demo() -> None:
+    from app.core.config import get_settings
+
+    if get_settings().env == "production":
+        sys.exit("seed-demo refuses to run with MC_ENV=production (demo accounts have a published password)")
     db = SessionLocal()
     if db.execute(sa.select(User).where(User.phone == DEMO_USERS[0][0])).scalar():
         print("demo data already present")
@@ -110,6 +125,144 @@ def sweep() -> None:
     print("requeued:", sweep_stale(SessionLocal()))
 
 
+def _json(obj) -> None:
+    import json
+
+    print(json.dumps(obj, indent=2, default=str))
+
+
+def check_config() -> None:
+    from app.core.config import Settings, _load_file_secrets, production_errors
+
+    errs = production_errors(Settings(**_load_file_secrets()))
+    if errs:
+        print("NOT production-safe:\n- " + "\n- ".join(errs))
+        sys.exit(1)
+    print("configuration passes the production checks (this does not verify the infrastructure itself)")
+
+
+def ops_check() -> None:
+    from app.core.metrics import collect
+
+    _json(collect())
+
+
+def storage_reconcile() -> None:
+    from app.services.storage_ops import reconcile
+
+    with SessionLocal() as db:
+        r = reconcile(db)
+    _json({k: (v if not isinstance(v, list) or len(v) < 50 else v[:50] + [f"... {len(v) - 50} more"])
+           for k, v in r.items()})
+    sys.exit(0 if r["consistent"] else 2)
+
+
+def audit_anchor() -> None:
+    from datetime import datetime, timezone
+
+    from app.models import AuditEvent
+
+    with SessionLocal() as db:
+        row = db.execute(sa.select(AuditEvent.seq, AuditEvent.hash).order_by(AuditEvent.seq.desc()).limit(1)).first()
+        v = audit.verify_chain(db)
+    _json({"anchored_at": datetime.now(timezone.utc).isoformat(), "head_seq": row[0] if row else 0,
+           "head_hash": row[1] if row else audit.GENESIS, "chain_valid_at_export": v["valid"]})
+
+
+def verify_restored() -> None:
+    import json
+
+    from app.services.storage_ops import reconcile
+
+    with SessionLocal() as db:
+        print(json.dumps({"audit": audit.verify_chain(db), "storage": reconcile(db)}, default=str))
+
+
+def backup_create() -> None:
+    from app.ops.backup import create_backup
+
+    print("backup written to", create_backup())
+
+
+def backup_verify() -> None:
+    from pathlib import Path
+
+    from app.ops.backup import verify_backup
+
+    r = verify_backup(Path(sys.argv[2]))
+    _json(r)
+    sys.exit(0 if r["ok"] else 2)
+
+
+def backup_prune() -> None:
+    from app.core.config import get_settings
+    from app.ops.backup import prune
+
+    print("removed:", prune(get_settings().backup_retention_days))
+
+
+def restore_test_cmd() -> None:
+    import argparse
+    from pathlib import Path
+
+    from app.ops.backup import restore_test
+
+    ap = argparse.ArgumentParser(prog="restore-test")
+    ap.add_argument("backup_dir")
+    ap.add_argument("--target-db", required=True)
+    ap.add_argument("--target-storage", required=True)
+    a = ap.parse_args(sys.argv[2:])
+    r = restore_test(Path(a.backup_dir), a.target_db, Path(a.target_storage))
+    _json(r)
+    sys.exit(0 if r["ok"] else 2)
+
+
+def reapply_erasures() -> None:
+    import uuid
+
+    from app.services.privacy import erase_user, read_ledger
+
+    entries = read_ledger()
+    with SessionLocal() as db:
+        for e in entries:
+            r = erase_user(db, uuid.UUID(e["user_id"]))
+            db.commit()
+            print(e["request_id"], "complete" if r.get("complete") else "partial (holds)", r.get("media_purged", 0))
+    print(f"re-applied {len(entries)} erasure(s)")
+
+
+def revoke_sessions() -> None:
+    """Incident response: invalidate every token of one account (and optionally deactivate it). Audited."""
+    import uuid
+
+    if len(sys.argv) < 3:
+        sys.exit("usage: revoke-sessions <user-uuid> [--deactivate]")
+    with SessionLocal() as db:
+        u = db.get(User, uuid.UUID(sys.argv[2]))
+        if u is None:
+            sys.exit("no such user")
+        u.token_version += 1
+        deactivate = "--deactivate" in sys.argv
+        if deactivate:
+            u.is_active = False
+        audit.record(db, action="user.sessions_revoked_by_operator", entity_type="user", entity_id=u.id,
+                     details={"deactivated": deactivate, "via": "cli"})
+        db.commit()
+    print("sessions revoked" + (" and account deactivated" if deactivate else ""))
+
+
+def generate_backup_key() -> None:
+    from app.ops.crypto import new_key
+
+    print(new_key())
+
+
+COMMANDS = {"seed-demo": seed_demo, "heat-sweep": heat_sweep, "sweep": sweep, "check-config": check_config,
+            "ops-check": ops_check, "storage-reconcile": storage_reconcile, "audit-anchor": audit_anchor,
+            "verify-restored": verify_restored, "backup-create": backup_create, "backup-verify": backup_verify,
+            "backup-prune": backup_prune, "restore-test": restore_test_cmd, "reapply-erasures": reapply_erasures, "revoke-sessions": revoke_sessions,
+            "generate-backup-key": generate_backup_key}
+
 if __name__ == "__main__":
     cmd = sys.argv[1] if len(sys.argv) > 1 else ""
-    {"seed-demo": seed_demo, "heat-sweep": heat_sweep, "sweep": sweep}.get(cmd, lambda: print(__doc__))()
+    COMMANDS.get(cmd, lambda: print(__doc__))()

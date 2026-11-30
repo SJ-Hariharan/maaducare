@@ -15,10 +15,15 @@ def media_out(asset: MediaAsset, user: User) -> MediaOut:
     out = MediaOut.model_validate(asset)
     if asset.upload_status == UploadStatus.stored and asset.deleted_at is None:
         out.url = sign_media_url(asset.id, user.id, "original")
-        st = get_storage()
-        if st.exists(f"derived/{asset.id}/thumb.jpg"):
+        if asset.derived is not None:  # recorded by the worker: no storage round trip per asset
+            has_thumb, has_preview = "thumb" in asset.derived, "preview" in asset.derived
+        else:  # rows processed before the column existed
+            st = get_storage()
+            has_thumb = st.exists(f"derived/{asset.id}/thumb.jpg")
+            has_preview = asset.kind == MediaKind.video and st.exists(f"derived/{asset.id}/preview.mp4")
+        if has_thumb:
             out.thumb_url = sign_media_url(asset.id, user.id, "thumb")
-        if asset.kind == MediaKind.video and st.exists(f"derived/{asset.id}/preview.mp4"):
+        if asset.kind == MediaKind.video and has_preview:
             out.preview_url = sign_media_url(asset.id, user.id, "preview")
     return out
 

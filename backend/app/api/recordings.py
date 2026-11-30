@@ -247,16 +247,27 @@ def upload_status(asset_id: uuid.UUID, user: User = Depends(get_current_user), d
 def _reject(db: Session, asset: MediaAsset, reason: str, status_code: int = 422):
     asset.upload_status = UploadStatus.rejected
     asset.rejection_reason = reason
-    p = get_storage().local_path(f"incoming/{asset.id}.part")
-    if p.exists():
-        p.unlink()
+    get_storage().discard_part(str(asset.id))
     db.commit()
     raise HTTPException(status_code, reason)
 
 
+def _object_sha256(storage, key: str) -> tuple[str, int]:
+    import hashlib
+
+    size = storage.object_size(key) or 0
+    h = hashlib.sha256()
+    if size:
+        for block in storage.iter_range(key, 0, size - 1):
+            h.update(block)
+    return h.hexdigest(), size
+
+
 @router.post("/media/{asset_id}/complete", response_model=MediaOut)
 def complete_upload(asset_id: uuid.UUID, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    s = get_settings()
+    """Accepts the assembled file after a magic-byte check. The API never parses media: duration,
+    resolution and decodability are validated by the media sandbox during processing, and a file that
+    fails there is marked rejected and its recording FAILED with the reason."""
     _get_asset_for_upload(db, user, asset_id)
     asset = db.get(MediaAsset, asset_id, with_for_update=True)
     if asset.upload_status == UploadStatus.stored:
@@ -264,20 +275,16 @@ def complete_upload(asset_id: uuid.UUID, user: User = Depends(get_current_user),
     if asset.upload_status == UploadStatus.rejected:
         raise HTTPException(409, "upload_rejected")
     storage = get_storage()
-    if storage.exists(asset.storage_key) and storage.part_size(str(asset.id)) == 0:
-        # A previous /complete moved the file but its DB commit failed: finish that attempt.
-        from app.core.storage import sha256_file
-        asset.sha256 = sha256_file(storage.local_path(asset.storage_key))
-        asset.bytes_received = storage.local_path(asset.storage_key).stat().st_size
+    if storage.part_size(str(asset.id)) == 0 and storage.exists(asset.storage_key):
+        # A previous /complete wrote the object but its DB commit failed: finish that attempt.
+        asset.sha256, asset.bytes_received = _object_sha256(storage, asset.storage_key)
         asset.upload_status, asset.stored_at = UploadStatus.stored, datetime.now(timezone.utc)
         db.commit()
         return media_out(asset, user)
     size = storage.part_size(str(asset.id))
     if size != asset.declared_size:
         raise HTTPException(409, f"incomplete_upload:{size}/{asset.declared_size}")
-    with open(storage.local_path(f"incoming/{asset.id}.part"), "rb") as f:
-        head = f.read(64)
-    detected = mediasvc.sniff(head)
+    detected = mediasvc.sniff(storage.read_part_head(str(asset.id), 64))  # byte-prefix comparison only
     if detected is None:
         _reject(db, asset, "unrecognised_file_type")
     if detected == "image/heic":
@@ -287,33 +294,12 @@ def complete_upload(asset_id: uuid.UUID, user: User = Depends(get_current_user),
     if asset.kind == MediaKind.image and detected not in mediasvc.ALLOWED_IMAGE:
         _reject(db, asset, "content_is_not_a_supported_image")
     asset.detected_mime = detected
-    if asset.kind == MediaKind.image:
-        dims = mediasvc.image_dimensions(storage.local_path(f"incoming/{asset.id}.part"))
-        if dims is None:
-            _reject(db, asset, "image_unreadable")
-        if dims[0] * dims[1] > mediasvc.MAX_IMAGE_PIXELS:
-            _reject(db, asset, "image_resolution_too_high")
-        asset.width, asset.height = dims
-    if asset.kind == MediaKind.video:
-        try:
-            info = mediasvc.probe(storage.local_path(f"incoming/{asset.id}.part"))
-        except mediasvc.ProbeError as e:
-            _reject(db, asset, f"video_unreadable:{e}")
-        dur = info.get("duration_s")
-        if dur is not None and dur > s.max_video_seconds:
-            _reject(db, asset, "video_too_long")
-        if dur is not None and dur < s.min_video_seconds:
-            _reject(db, asset, "video_too_short")
-        if (info.get("width") or 0) * (info.get("height") or 0) > 4096 * 4096:
-            _reject(db, asset, "video_resolution_too_high")
-        asset.media_info, asset.duration_s = info, dur
-        asset.width, asset.height = info.get("width"), info.get("height")
-    asset.sha256 = storage.finalize(str(asset.id), asset.storage_key)
-    asset.bytes_received = size
+    asset.sha256, stored_size = storage.finalize(str(asset.id), asset.storage_key, detected)
+    asset.bytes_received = stored_size
     asset.upload_status = UploadStatus.stored
     asset.stored_at = datetime.now(timezone.utc)
     audit.record(db, action="media.stored", entity_type="media_asset", entity_id=asset.id, actor=user,
-                 farm_id=asset.farm_id, details={"sha256": asset.sha256, "bytes": size, "mime": detected})
+                 farm_id=asset.farm_id, details={"sha256": asset.sha256, "bytes": stored_size, "mime": detected})
     db.commit()
     return media_out(asset, user)
 
@@ -369,6 +355,8 @@ def delete_media(asset_id: uuid.UUID, user: User = Depends(get_current_user), db
     audit.record(db, action="media.delete", entity_type="media_asset", entity_id=asset.id, actor=user,
                  farm_id=asset.farm_id, details={"sha256": asset.sha256})
     db.commit()
-    storage = get_storage()  # remove bytes only once the deletion is durably recorded
-    storage.delete(asset.storage_key)
-    storage.delete(f"derived/{asset.id}")
+    # Bytes are removed only after the deletion is durably recorded; if this fails, the worker's sweeper
+    # retries (media_assets.purged_at stays NULL until every object is gone).
+    from app.services.storage_ops import purge_asset
+
+    purge_asset(db, asset)
