@@ -66,6 +66,7 @@ export interface Recording {
   observation_id: string | null; insurance_case_id: string | null; client_ref: string | null
   submitted_at: string | null; completed_at: string | null; created_at: string
   media: Media[]; results: AnalysisResult[]; jobs: Job[]; animal_name: string | null; observation: Observation | null
+  retry_allowed?: boolean
 }
 export interface TimelineEvent {
   id: string; event_type: string; ref_type: string; ref_id: string; summary: Record<string, any>; occurred_at: string

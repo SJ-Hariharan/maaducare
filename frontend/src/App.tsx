@@ -13,6 +13,8 @@ import { FarmerCasePage, InsuranceListPage, NewCasePage } from './pages/farmer/I
 import { MorePage, NotificationsPage, SettingsPage } from './pages/farmer/More'
 import { RecordPage } from './pages/farmer/Record'
 import { RecordingResultPage } from './pages/farmer/RecordingResult'
+import { useEffect } from 'react'
+import { startAutoResume } from './lib/uploadManager'
 import {
   StaffAnimal, StaffAudit, StaffCaseReview, StaffCases, StaffDashboard, StaffFarm, StaffFarms, StaffFlags, StaffJobs,
 } from './pages/staff/Staff'
@@ -20,6 +22,7 @@ import { StaffPrivacy } from './pages/staff/StaffPrivacy'
 
 export default function App() {
   const { user, loading } = useAuth()
+  useEffect(() => !user || isStaff(user) ? undefined : startAutoResume(user.id), [user?.id])
   if (loading) return <Spinner />
   if (!user) {
     return (

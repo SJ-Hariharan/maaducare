@@ -1,14 +1,16 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import clsx from 'clsx'
 import { CheckCircle2, CircleSlash, FlaskConical, History, RotateCcw, TriangleAlert, XCircle } from 'lucide-react'
 import { Link, useParams } from 'react-router-dom'
-import { api } from '../../api/client'
+import { api, ApiError } from '../../api/client'
 import { ACTIVE_STATES, type AnalysisResult, type Recording, type Triage } from '../../api/types'
 import { StatusTracker } from '../../components/StatusTracker'
 import { Button, Card, ErrorNotice, Notice, PageHeader, Spinner } from '../../components/ui'
 import { fmtDateTime } from '../../lib/format'
 import { useI18n } from '../../i18n'
+
+export const retryRecordingProcessing = (id: string) => api(`/recordings/${id}/retry`, { method: 'POST' })
 
 export function useRecording(id: string) {
   const qc = useQueryClient()
@@ -116,6 +118,14 @@ export function RecordingResultPage() {
   const results = [...rec.results].sort((a, b) => ORDER.indexOf(a.module) - ORDER.indexOf(b.module))
   const triage = rec.observation?.triage
   const lastJob = rec.jobs[rec.jobs.length - 1]
+  const [retrying, setRetrying] = useState(false)
+  const [retryError, setRetryError] = useState('')
+  const retryProcessing = async () => {
+    setRetrying(true); setRetryError('')
+    try { await retryRecordingProcessing(rec.id); await refetch() }
+    catch (e) { const code = e instanceof ApiError && e.status === 409 ? 'result.retry_not_allowed' : e instanceof ApiError && e.status === 429 ? 'result.retry_rate_limited' : 'result.retry_failed'; setRetryError(code) }
+    finally { setRetrying(false) }
+  }
   return (
     <div className="space-y-4">
       <PageHeader title={t('result.title')} back={`/animals/${rec.animal_id}`} />
@@ -126,6 +136,7 @@ export function RecordingResultPage() {
       {rec.status === 'INCONCLUSIVE' && <Notice tone="warn">{t('suitability.retake')}</Notice>}
       {rec.status === 'RETRYABLE' && <Notice tone="warn">{t('result.retryable_explain')}</Notice>}
       {rec.status === 'FAILED' && <Notice tone="danger">{t('result.failed_explain')}</Notice>}
+      {rec.retry_allowed && <div className="space-y-2"><Button onClick={retryProcessing} loading={retrying}>{t('result.retry_processing')}</Button>{retryError && <Notice tone="warn">{t(retryError)}</Notice>}</div>}
       {triage && <TriageCard triage={triage} />}
       {rec.media.length > 0 && (
         <div className="grid grid-cols-2 gap-2">
