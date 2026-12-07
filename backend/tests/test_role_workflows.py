@@ -408,3 +408,13 @@ def test_route_id_matrix_covers_every_endpoint_method(role_world, client):
             raise AssertionError(f"Unhandled route method {method}")
         assert response.status_code == expected, f"other_farmer {method} {template}: {response.status_code} {response.text[:120]}"
 
+
+
+def test_open_flag_count_only_for_owner_and_insurance_scope(role_world, client):
+    """Evidence flags are insurance-review data: a vet or co-op seeing the animal must not learn it has open flags."""
+    world = role_world
+    path = f"/api/v1/animals/{world['animal']['id']}"
+    counts = {actor: client.get(path, headers=world["actors"][actor][1]).json()["open_flag_count"]
+              for actor in ("owner", "insurer", "admin", "vet_view", "vet_write", "coop")}
+    assert counts["owner"] >= 1 and counts["insurer"] >= 1 and counts["admin"] >= 1, counts
+    assert counts["vet_view"] == counts["vet_write"] == counts["coop"] == 0, counts
