@@ -38,17 +38,24 @@ class SandboxResult:
         shutil.rmtree(self.workdir, ignore_errors=True)
 
 
-def _request(kind: str, mime: str | None, ml: bool) -> dict:
+def _request(kind: str, mime: str | None, ml: bool, tasks: list[str] | None = None) -> dict:
     s = get_settings()
-    return {"kind": kind, "mime": mime, "ml": ml, "make_preview": True,
+    extra = {}
+    if tasks:
+        from app.ml_registry import load_registry, sandbox_model_dir
+
+        extra = {"tasks": list(tasks), "model_dir": str(sandbox_model_dir()), "registry": load_registry()}
+    return {"kind": kind, "mime": mime, "ml": ml, "make_preview": True, **extra,
             "limits": {"cpu_s": s.media_sandbox_cpu_s, "memory_mb": s.media_sandbox_memory_mb, "fsize_mb": 512,
                        "max_video_seconds": s.max_video_seconds, "min_video_seconds": s.min_video_seconds}}
 
 
-def analyze_file(src: Path, kind: str, mime: str | None, ml: bool = False) -> SandboxResult:
-    """Run the analyzer on a private copy of ``src``. Raises SandboxError when no result was produced."""
+def analyze_file(src: Path, kind: str, mime: str | None, ml: bool = False,
+                 tasks: list[str] | None = None) -> SandboxResult:
+    """Run the analyzer on a private copy of ``src``. Raises SandboxError when no result was produced.
+    ``tasks``: model tasks to run inside the sandbox (docs/ML_CONTRACT.md)."""
     s = get_settings()
-    req = _request(kind, mime, ml)
+    req = _request(kind, mime, ml, tasks)
     if s.media_sandbox == "spool":
         return _via_spool(src, req, s.media_spool_dir, s.media_sandbox_timeout_s)
     workdir = Path(tempfile.mkdtemp(prefix="mc_sbx_"))

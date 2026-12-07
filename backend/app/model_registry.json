@@ -1,0 +1,5 @@
+{
+  "schema": 1,
+  "note": "Trained artifacts are NOT in Git. Retrieve/rebuild them with ml/README.md; files live in MC_MODEL_DIR. A task is enabled only after its artifact, evaluation and model card exist.",
+  "models": {}
+}

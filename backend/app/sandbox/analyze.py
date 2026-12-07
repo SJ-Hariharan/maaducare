@@ -126,7 +126,13 @@ def analyze(workdir: Path, req: dict) -> dict:
                        "blur_laplacian_var": m.BLUR_LAPLACIAN_VAR, "low_contrast_std": m.LOW_CONTRAST_STD},
     }
     presence = _presence(frames, bool(req.get("ml")))
+    models = {}
+    if req.get("tasks"):
+        from app import inference
+
+        models = inference.run_tasks(list(req["tasks"]), path, kind, fmt, frames, req)
     return {"ok": True, "reason": None, "info": info, "details": details, "phash": phash, "presence": presence,
+            "models": models,
             "outputs": {"thumb": "thumb.jpg", "preview": "preview.mp4" if has_preview else None},
             "analyzer_version": ANALYZER_VERSION, "quality_version": m.QUALITY_VERSION}
 
