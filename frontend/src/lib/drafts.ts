@@ -15,6 +15,12 @@ export interface DraftFile {
   evidence_role?: EvidenceRole
   mediaId?: string
   stored?: boolean
+  lost?: boolean
+  error?: string
+  clientFileRef?: string
+  lastModified?: number
+  sourceName?: string
+  sourceSize?: number
 }
 
 export interface Draft {
@@ -30,6 +36,10 @@ export interface Draft {
   files: DraftFile[]
   recordingId?: string
   updatedAt: string
+  state?: 'pending' | 'paused' | 'auth_required' | 'blocked' | 'rejected'
+  error?: string
+  retryAt?: number
+  attemptCount?: number
 }
 
 const DB = 'maaducare'
@@ -55,10 +65,36 @@ async function tx<T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBReq
 }
 
 export const drafts = {
-  save: (d: Draft) => tx('readwrite', (s) => s.put({ ...d, updatedAt: new Date().toISOString() })),
+  save: async (d: Draft) => {
+    try { await tx('readwrite', (s) => s.put({ ...d, updatedAt: new Date().toISOString() })) }
+    catch (e) {
+      if ((e as { name?: string }).name === 'QuotaExceededError') throw new Error('draft_storage_full')
+      throw e
+    }
+    if (!localStorage.getItem('mc.storage.persist.requested')) {
+      localStorage.setItem('mc.storage.persist.requested', '1')
+      void navigator.storage?.persist?.().catch(() => undefined)
+    }
+  },
   get: (id: string) => tx<Draft | undefined>('readonly', (s) => s.get(id)),
   all: () => tx<Draft[]>('readonly', (s) => s.getAll()),
   remove: (id: string) => tx('readwrite', (s) => s.delete(id)),
+  patchState: async (id: string, patch: Pick<Draft, 'state' | 'error' | 'retryAt' | 'attemptCount'>) => {
+    const db = await open()
+    return new Promise<Draft | undefined>((resolve, reject) => {
+      const t = db.transaction(STORE, 'readwrite')
+      const store = t.objectStore(STORE)
+      const req = store.get(id)
+      let updated: Draft | undefined
+      req.onsuccess = () => {
+        if (!req.result) return
+        updated = { ...req.result, ...patch, updatedAt: new Date().toISOString() }
+        store.put(updated)
+      }
+      t.oncomplete = () => resolve(updated)
+      t.onerror = () => reject(t.error)
+    })
+  },
   /** Drafts belonging to this account (drafts saved before ownership was recorded count as the current user's). */
   forUser: async (userId: string) => (await drafts.all()).filter((d) => !d.userId || d.userId === userId),
 }

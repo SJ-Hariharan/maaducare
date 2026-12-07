@@ -36,6 +36,12 @@ export function CameraRecorder({ onCapture, onError }: { onCapture: (blob: Blob)
   useEffect(() => stopStream, [])
 
   useEffect(() => {
+    const stopOnHide = () => { if (document.visibilityState === 'hidden' && recRef.current?.state === 'recording') recRef.current.stop() }
+    document.addEventListener('visibilitychange', stopOnHide)
+    return () => document.removeEventListener('visibilitychange', stopOnHide)
+  }, [])
+
+  useEffect(() => {
     if (state !== 'recording') return
     const started = Date.now()
     const id = setInterval(() => {
@@ -50,11 +56,18 @@ export function CameraRecorder({ onCapture, onError }: { onCapture: (blob: Blob)
     if (!liveCameraSupported()) return onError('camera_unavailable')
     setState('starting')
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({
+      const constraints: MediaStreamConstraints = {
         video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 24 } },
         audio: false,
-      })
+      }
+      let stream: MediaStream
+      try { stream = await navigator.mediaDevices.getUserMedia(constraints) }
+      catch (e) {
+        if ((e as DOMException).name !== 'OverconstrainedError') throw e
+        stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false })
+      }
       streamRef.current = stream
+      stream.getVideoTracks().forEach((track) => { track.onended = () => { if (recRef.current?.state === 'recording') recRef.current.stop(); else { stopStream(); setState('idle') } } })
       if (videoRef.current) {
         videoRef.current.srcObject = stream
         await videoRef.current.play().catch(() => {})
@@ -62,7 +75,7 @@ export function CameraRecorder({ onCapture, onError }: { onCapture: (blob: Blob)
       setState('ready')
     } catch (e) {
       setState('idle')
-      onError((e as DOMException).name === 'NotAllowedError' ? 'camera_denied' : 'camera_unavailable')
+      onError((e as DOMException).name === 'NotAllowedError' ? 'camera_denied' : (e as DOMException).name === 'NotReadableError' ? 'camera_in_use' : 'camera_unavailable')
     }
   }
 
@@ -71,7 +84,9 @@ export function CameraRecorder({ onCapture, onError }: { onCapture: (blob: Blob)
     if (!stream) return
     const mimeType = pickMimeType()
     const chunks: BlobPart[] = []
-    const rec = new MediaRecorder(stream, { ...(mimeType ? { mimeType } : {}), videoBitsPerSecond: 1_500_000 })
+    let rec: MediaRecorder
+    try { rec = new MediaRecorder(stream, { ...(mimeType ? { mimeType } : {}), videoBitsPerSecond: 1_500_000 }) }
+    catch { rec = new MediaRecorder(stream) }
     rec.ondataavailable = (e) => e.data.size && chunks.push(e.data)
     rec.onstop = () => {
       const blob = new Blob(chunks, { type: (rec.mimeType || mimeType || 'video/webm').split(';')[0] })
