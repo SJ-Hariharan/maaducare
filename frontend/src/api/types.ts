@@ -51,6 +51,11 @@ export interface Media {
   capture_source: string | null; client_captured_at: string | null; stored_at: string | null; created_at: string
   url: string | null; preview_url: string | null; thumb_url: string | null; animal_id: string | null
 }
+export interface MediaSlotInput {
+  kind: 'video' | 'image'; mime_type: string; size_bytes: number; client_file_ref?: string
+  filename?: string; captured_at?: string; capture_source?: 'camera' | 'gallery'
+  evidence_role?: EvidenceRole; latitude?: number; longitude?: number
+}
 export interface AnalysisResult {
   id: string; media_asset_id: string | null; module: string; module_version: string
   classification: 'operational' | 'experimental'; status: 'ok' | 'warning' | 'inconclusive' | 'not_run' | 'error'
@@ -66,6 +71,7 @@ export interface Recording {
   observation_id: string | null; insurance_case_id: string | null; client_ref: string | null
   submitted_at: string | null; completed_at: string | null; created_at: string
   media: Media[]; results: AnalysisResult[]; jobs: Job[]; animal_name: string | null; observation: Observation | null
+  retry_allowed: boolean
 }
 export interface TimelineEvent {
   id: string; event_type: string; ref_type: string; ref_id: string; summary: Record<string, any>; occurred_at: string

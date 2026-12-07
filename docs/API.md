@@ -121,8 +121,9 @@ active farm grant with the flag noted.
 | POST | `/recordings` | Farmer (`write` on the animal) or vet (`health_write`) | `RecordingIn`: `animal_id`, `purpose` (`mobility`, `identity`, `health`, `insurance`), `consent_storage` (must be true), `consent_research`, `observation_id?`, `insurance_case_id?`, `client_ref?` (max 64) | 201 `RecordingOut` (status `PENDING`) | 403 `role_cannot_record` for other roles; 422 `consent_storage_required`, `animal_not_active` (unless purpose is `insurance`), `observation_must_belong_to_animal`, `case_must_belong_to_animal`. **Idempotent** on `(created_by, client_ref)`: a retry returns the existing recording. |
 | GET | `/recordings` | `media` | Query `animal_id?`, `status?`, `limit` (1-200, default 50) | list of `RecordingOut` | |
 | GET | `/recordings/{rec_id}` | `media` | none | `RecordingOut` | 404 `recording_not_found`. Triage results and the linked observation are hidden without `health`. |
-| POST | `/recordings/{rec_id}/media` | Creator only | `MediaSlotIn`: `kind` (`video`, `image`), `mime_type`, `size_bytes` (>0), `filename?`, `captured_at?`, `capture_source` (`camera`, `gallery`), `evidence_role?`, `latitude?`, `longitude?` (rounded to 3 decimals) | 201 `MediaOut` (`upload_status` `pending`) | 404 `recording_not_found` for non-creators; 409 `recording_already_submitted`; 422 `too_many_files` (over 8 files), `unsupported_video_type`, `unsupported_image_type`; 413 `video_too_large` (over 80 MiB), `image_too_large` (over 15 MiB); 429 `too_many_unfinished_uploads` (over 20 open slots per user). Images must be JPEG, PNG or WebP. |
+| POST | `/recordings/{rec_id}/media` | Creator only | `MediaSlotIn`: `kind` (`video`, `image`), `mime_type`, `size_bytes` (>0), `client_file_ref?` (max 64), `filename?`, `captured_at?`, `capture_source` (`camera`, `gallery`), `evidence_role?`, `latitude?`, `longitude?` (rounded to 3 decimals) | 201 `MediaOut` (`upload_status` `pending`); repeating the same `client_file_ref` with matching kind, MIME and size returns the existing slot | 404 `recording_not_found` for non-creators; 409 `recording_already_submitted`, `client_file_ref_reused_for_different_media`; 422 `too_many_files`, `unsupported_video_type`, `unsupported_image_type`; 413 `video_too_large`, `image_too_large`; 429 `too_many_unfinished_uploads`. Images must be JPEG, PNG or WebP. |
 | POST | `/recordings/{rec_id}/submit` | Creator only | none | 200 `RecordingOut` (status `QUEUED`) | 422 `no_completed_media`; 409 `uploads_still_in_progress`. **Idempotent**: if the recording has already left `PENDING`/`UPLOADING`, the current state is returned. |
+| POST | `/recordings/{rec_id}/retry` | Owning farmer only | none | 200 `RecordingOut`; idempotent queue creation is controlled by the job state | 409 `recording_not_retryable`; 429 `retry_rate_limited`. Available only after transient retries are exhausted. `RecordingOut.retry_allowed` mirrors this condition. |
 
 ## Media (`/media`)
 
@@ -303,6 +304,8 @@ Values are set by the media sandbox's analyzer (`backend/app/sandbox/analyze.py`
 | `unprocessable_media` | `FAILED` | Fallback when the sandbox gives no reason. |
 | `temporary_processing_error` | `RETRYABLE` | A transient failure (sandbox unavailable, timeout or restart). The job is retried. |
 | `processing_error_after_retries` | `FAILED` | Transient failures used up all attempts. |
+| `duplicate_in_recording` | media `rejected` | Identical bytes already exist in this recording; the second object is removed. Cross-recording duplicates remain available to evidence checks. |
+| `storage_unavailable_retry` | HTTP 503 | Storage operation failed; retry the same chunk or complete request. |
 
 `INCONCLUSIVE` recordings have no `status_detail` error. Their guidance is in the analysis results (retake).
 

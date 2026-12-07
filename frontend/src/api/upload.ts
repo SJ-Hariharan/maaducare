@@ -39,6 +39,7 @@ export interface SlotMeta {
   evidence_role?: EvidenceRole
   latitude?: number
   longitude?: number
+  client_file_ref?: string
 }
 
 export async function createSlot(recordingId: string, file: Blob, name: string, meta: SlotMeta): Promise<Media> {
