@@ -29,6 +29,7 @@ export interface Draft {
   animalId: string
   animalLabel: string
   purpose: RecordingPurpose
+  identityMode?: 'enrol' | 'query'
   caseId?: string
   observation?: ObservationFields
   observationId?: string

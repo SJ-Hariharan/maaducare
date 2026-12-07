@@ -3,12 +3,14 @@ import { useEffect, useState } from 'react'
 import clsx from 'clsx'
 import { CheckCircle2, CircleSlash, FlaskConical, History, RotateCcw, TriangleAlert, XCircle } from 'lucide-react'
 import { Link, useParams } from 'react-router-dom'
-import { api, ApiError } from '../../api/client'
-import { ACTIVE_STATES, type AnalysisResult, type Recording, type Triage } from '../../api/types'
+import { api, ApiError, getRecordingModelRuns } from '../../api/client'
+import { ACTIVE_STATES, type AnalysisResult, type Animal, type ModelRunOut, type Recording, type Triage } from '../../api/types'
 import { StatusTracker } from '../../components/StatusTracker'
 import { Button, Card, ErrorNotice, Notice, PageHeader, Spinner } from '../../components/ui'
 import { fmtDateTime } from '../../lib/format'
 import { useI18n } from '../../i18n'
+import { ModelRunCard } from '../../components/ModelRunCard'
+import { useAuth } from '../../lib/auth'
 
 export const retryRecordingProcessing = (id: string) => api(`/recordings/${id}/retry`, { method: 'POST' })
 
@@ -112,6 +114,10 @@ export function RecordingResultPage() {
   const { id = '' } = useParams()
   const { t, lang } = useI18n()
   const { data: rec, isLoading, error, refetch } = useRecording(id)
+  const modelRuns = useQuery({ queryKey: ['model-runs-recording', id], queryFn: () => getRecordingModelRuns(id), enabled: !!id, refetchInterval: () => rec && ACTIVE_STATES.includes(rec.status) ? 3000 : false })
+  const auth = useAuth()
+  const user = auth?.user
+  const correctionAccess = useQuery({ queryKey: ['animal-correction-access', rec?.animal_id], queryFn: () => api<Animal>(`/animals/${rec!.animal_id}`), enabled: !!rec?.animal_id && user?.role === 'vet', retry: false })
   // Hooks must run on every render, before the loading/error early returns below.
   const [retrying, setRetrying] = useState(false)
   const [retryError, setRetryError] = useState('')
@@ -139,6 +145,7 @@ export function RecordingResultPage() {
       {rec.status === 'FAILED' && <Notice tone="danger">{t('result.failed_explain')}</Notice>}
       {rec.retry_allowed && <div className="space-y-2"><Button onClick={retryProcessing} loading={retrying}>{t('result.retry_processing')}</Button>{retryError && <Notice tone="warn">{t(retryError)}</Notice>}</div>}
       {triage && <TriageCard triage={triage} />}
+      {modelRuns.data && modelRuns.data.length > 0 && <section className="space-y-2"><h2 className="font-bold">{t('model.section')}</h2>{modelRuns.data.map((r: ModelRunOut) => <ModelRunCard key={r.id} run={r} canCorrect={user?.role === 'vet' && correctionAccess.data?.viewer_can_add_health === true} retryAllowed={rec.retry_allowed} onRetry={retryProcessing} onChanged={() => void modelRuns.refetch()} />)}</section>}
       {rec.media.length > 0 && (
         <div className="grid grid-cols-2 gap-2">
           {rec.media.map((m) => m.kind === 'video'

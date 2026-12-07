@@ -3,8 +3,9 @@ import clsx from 'clsx'
 import { CheckCircle2, FileDown, Flag as FlagIcon, ShieldAlert } from 'lucide-react'
 import { useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
-import { api, openReport } from '../../api/client'
-import type { Animal, Case, CaseDetail, Flag, Job, Media, Observation, Recording, VetRecordInput } from '../../api/types'
+import { api, getAnimalModelRuns, openReport } from '../../api/client'
+import type { Animal, Case, CaseDetail, Flag, Job, Media, ModelRunOut, Observation, Recording, VetRecordInput } from '../../api/types'
+import { IdentityQueryCard, ModelRunCard } from '../../components/ModelRunCard'
 import { SectionTitle } from '../../components/Layout'
 import { Button, Card, DemoTag, Empty, ErrorNotice, Field, Input, Notice, PageHeader, RiskBadge, Select, Spinner, TriageBadge } from '../../components/ui'
 import { useAuth } from '../../lib/auth'
@@ -196,6 +197,7 @@ export function StaffCaseReview() {
   const comparing = allMedia.filter((m) => compare.includes(m.id))
   const decided = ['verified', 'not_verified', 'closed'].includes(c.status)
   const canAct = user?.role === 'insurer' || user?.role === 'platform_admin'
+  const attachedIdentityIds = new Set(c.model_runs.flatMap((r) => r.identity ? [r.identity.id] : []))
   return (
     <div>
       <PageHeader title={`${c.reference} · ${t(`ins.type.${c.case_type}`)}`} back="/staff/cases"
@@ -232,6 +234,11 @@ export function StaffCaseReview() {
               {c.registration_media.map((m) => <MediaTile key={m.id} m={m} selected={compare.includes(m.id)} onClick={() => toggle(m.id)} />)}
             </div>
             {c.registration_media.length === 0 && <Empty>{t('staff.empty_recordings')}</Empty>}
+          </section>
+          <section>
+            <h2 className="mb-2 font-bold">{t('model.case_section')}</h2>
+            <Notice tone="warn" className="mb-2">{t('model.claim_disclaimer')}</Notice>
+            <div className="space-y-2">{c.model_runs.map((r) => <ModelRunCard key={r.id} run={r} canDecide={canAct} onChanged={() => { void qc.invalidateQueries({ queryKey: ['case', id] }) }} />)}{c.identity_queries.filter((q) => !attachedIdentityIds.has(q.id)).map((q) => <IdentityQueryCard key={q.id} query={q} canDecide={canAct} onChanged={() => { void qc.invalidateQueries({ queryKey: ['case', id] }) }} />)}{c.model_runs.length === 0 && c.identity_queries.length === 0 && <Card><p className="text-sm text-muted">{t('model.empty')}</p></Card>}</div>
           </section>
           <section>
             <h2 className="mb-2 font-bold">{t('staff.timeline')}</h2>
@@ -415,6 +422,7 @@ export function StaffAnimal() {
   const seesHealth = user?.role !== 'insurer'
   const obs = useQuery({ queryKey: ['obs', id], queryFn: () => api<Observation[]>(`/animals/${id}/observations`), enabled: seesHealth, retry: false })
   const recs = useQuery({ queryKey: ['recordings', id], queryFn: () => api<Recording[]>(`/recordings?animal_id=${id}&limit=20`), retry: false })
+  const modelRuns = useQuery({ queryKey: ['model-runs-animal', id], queryFn: () => getAnimalModelRuns(id), enabled: seesHealth, retry: false })
   const verify = useMutation({
     mutationFn: ({ iid, ok }: { iid: string; ok: boolean }) => api(`/animals/${id}/identifiers/${iid}/verify?verified=${ok}`, { method: 'POST' }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['animal', id] }),
@@ -466,6 +474,7 @@ export function StaffAnimal() {
         {seesHealth && obs.error && <StaffResourceError error={obs.error} />}
         {isVet && a.viewer_can_add_health && <Card><h2 className="mb-2 font-bold">{t('vet.add_record')}</h2><VetRecordForm animalId={a.id} /></Card>}
         {isVet && !a.viewer_can_add_health && <Notice>{t('vet.read_only_grant')}</Notice>}
+        {seesHealth && <Card className="lg:col-span-2"><h2 className="mb-2 font-bold">{t('model.section')}</h2><div className="space-y-2">{modelRuns.data?.map((r: ModelRunOut) => <ModelRunCard key={r.id} run={r} canCorrect={isVet && a.viewer_can_add_health} onChanged={() => void modelRuns.refetch()} />)}{modelRuns.data?.length === 0 && <p className="text-sm text-muted">{t('model.empty')}</p>}</div></Card>}
         {recs.data && (
           <Card className="lg:col-span-2">
             <h2 className="mb-2 font-bold">{t('home.recent')}</h2>
