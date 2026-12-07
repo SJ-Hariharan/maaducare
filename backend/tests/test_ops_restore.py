@@ -131,3 +131,12 @@ def test_ledger_export_roundtrip(client, tmp_path):
     assert backup.export_ledger(tmp_path / "l") == 1
     led = backup._ledger_from_dir(tmp_path / "l")
     assert led[str(rid)]["user_id"] == str(uid)
+
+
+def test_restore_refuses_dump_from_newer_pg_dump(monkeypatch):
+    monkeypatch.setattr(backup, "_server_major", lambda url: 16)
+    with pytest.raises(backup.BackupError, match="pg_dump 17"):
+        backup._check_restore_compatible({"pg_dump_major": 17}, "postgresql://x/y")
+    monkeypatch.setattr(backup, "_server_major", lambda url: 17)
+    backup._check_restore_compatible({"pg_dump_major": 17}, "postgresql://x/y")  # same major: fine
+    backup._check_restore_compatible({}, "postgresql://x/y")  # older manifests without the field: no check

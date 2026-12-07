@@ -60,6 +60,34 @@ def _pg_env(url: str) -> tuple[list[str], dict]:
     return args + ["-d", u.database or ""], env
 
 
+def _tool_major(tool: str) -> int | None:
+    try:
+        out = subprocess.run([tool, "--version"], capture_output=True, timeout=30).stdout.decode()
+        return int(out.split(")")[-1].strip().split(".")[0])
+    except (OSError, ValueError, IndexError, subprocess.TimeoutExpired):
+        return None
+
+
+def _server_major(url: str) -> int | None:
+    eng = sa.create_engine(url)
+    try:
+        with eng.connect() as c:
+            return int(c.execute(sa.text("SHOW server_version_num")).scalar()) // 10000
+    except Exception:
+        return None
+    finally:
+        eng.dispose()
+
+
+def _check_restore_compatible(manifest: dict, target_url: str) -> None:
+    """A dump made by pg_dump N may contain settings that an older server rejects (e.g. pg_dump 17 writes
+    ``SET transaction_timeout``, unknown to PostgreSQL 16). Refuse up front with a clear message."""
+    dumped_by, target = manifest.get("pg_dump_major"), _server_major(target_url)
+    if dumped_by and target and target < dumped_by:
+        raise BackupError(f"backup was written by pg_dump {dumped_by}; the target server is PostgreSQL {target}. "
+                          f"Restore into PostgreSQL >= {dumped_by} (keep the db image and the tools' major version aligned)")
+
+
 def _key() -> bytes:
     s = get_settings()
     if not s.backup_key:
@@ -99,6 +127,7 @@ def create_backup(dest_root: Path | None = None) -> Path:
     manifest: dict = {"format": FORMAT, "created_at": datetime.now(timezone.utc).isoformat(), "files": {},
                       "storage_backend": s.storage_backend}
     manifest["source_counts"] = _counts(s.database_url)  # before the dump: a lower bound for verification
+    manifest["pg_dump_major"], manifest["server_major"] = _tool_major("pg_dump"), _server_major(s.database_url)
     with tempfile.TemporaryDirectory(prefix="mc_bk_") as tmp:
         dump = Path(tmp) / "db.dump"
         args, env = _pg_env(s.database_url)
@@ -231,6 +260,7 @@ def restore_test(bdir: Path, target_db: str, target_storage: Path) -> dict:
     if n:
         raise BackupError("target database must be empty (no tables in schema public)")
     manifest = json.loads((bdir / "manifest.json").read_text())
+    _check_restore_compatible(manifest, target_db)
     report: dict = {"backup": bdir.name, "checks": {}}
     with tempfile.TemporaryDirectory(prefix="mc_rs_") as tmp:
         dump = Path(tmp) / "db.dump"
@@ -345,6 +375,7 @@ def restore_apply(bdir: Path, media: str = "from-backup", ledger_dir: Path | Non
         raise BackupError("unknown backup format")
     if not _db_is_empty(s.database_url):
         raise BackupError("the configured database is not empty — restore-apply only restores into a new, empty database")
+    _check_restore_compatible(manifest, s.database_url)
     st = get_storage()
     existing_media = next(iter(st.list_keys("objects/")), None) or next(iter(st.list_keys("derived/")), None)
     if media == "from-backup":

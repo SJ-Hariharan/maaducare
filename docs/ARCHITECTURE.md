@@ -89,7 +89,7 @@ flowchart LR
     Web --> API[api: uvicorn, 2 workers]
   end
   subgraph datanet["data network (internal, no egress)"]
-    API --> DB[(db: PostgreSQL 16)]
+    API --> DB[(db: PostgreSQL 17)]
     API --> RD[(redis 7, ACL)]
     Worker[worker: RQ + sweeper] --> DB
     Worker --> RD
@@ -112,7 +112,7 @@ flowchart LR
 | `api` | FastAPI behind uvicorn (2 workers) | Memory and PID limits; healthcheck on `/api/health` |
 | `worker` | RQ worker plus the spawned sweeper. Never parses media | Memory and PID limits; `stop_grace_period` 120 s so a running job can finish |
 | `media-sandbox` | Runs `app.sandbox.server` on the spool volume | `network_mode: none`, no secrets, no capabilities, read-only root, 2 GiB memory, 1.5 CPUs, 128 PIDs, `nofile` 512 |
-| `db` | PostgreSQL 16 with data checksums, SCRAM auth | Internal network only |
+| `db` | PostgreSQL 17 with data checksums, SCRAM auth | Internal network only |
 | `redis` | Queue and shared rate-limit counters, ACL file from secrets, `noeviction` | Internal network only |
 | `backup` | Profile `ops`, run from host cron: `backup-create` then `backup-prune` | Egress needed for object storage |
 

@@ -17,7 +17,7 @@ Two profiles. Nothing in this repository creates cloud resources or deploys anyt
 internet ─443─▶ edge (Caddy: TLS, HSTS, log redaction) ─▶ web (nginx :8080, unprivileged, CSP) ─▶ api ×2 workers
                                                                                        │      │
                           data network (internal: true, no egress) ◀──────────────────┘      │
-                          ├─ db (PostgreSQL 16, scram-sha-256, data checksums)                │ egress network
+                          ├─ db (PostgreSQL 17, scram-sha-256, data checksums)                │ egress network
                           ├─ redis (7.4, ACL user + password, protected mode, noeviction)      ├─▶ object storage
                           └─ worker ──spool volume──▶ media-sandbox (network_mode: none)       └─▶ weather API (licensed)
 migrate (one-shot alembic upgrade) runs before api/worker; backup (profile "ops") runs from cron.
