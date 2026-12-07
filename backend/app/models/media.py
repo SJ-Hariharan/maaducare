@@ -26,6 +26,7 @@ class RecordingSession(IdMixin, TimestampMixin, Base):
     farm_id: Mapped[uuid.UUID] = mapped_column(sa.ForeignKey("farms.id", ondelete="RESTRICT"), index=True)
     created_by_id: Mapped[uuid.UUID] = mapped_column(sa.ForeignKey("users.id"))
     purpose: Mapped[RecordingPurpose] = mapped_column(enum_col(RecordingPurpose, "recording_purpose"))
+    identity_mode: Mapped[str | None] = mapped_column(sa.String(10))
     status: Mapped[RecordingStatus] = mapped_column(
         enum_col(RecordingStatus, "recording_status"), default=RecordingStatus.PENDING, index=True
     )

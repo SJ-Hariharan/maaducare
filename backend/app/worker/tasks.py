@@ -9,6 +9,7 @@ from __future__ import annotations
 import logging
 import traceback
 import uuid
+import math
 from datetime import datetime, timezone
 
 import sqlalchemy as sa
@@ -25,6 +26,7 @@ from app.models.enums import (
     ResultStatus,
     UploadStatus,
 )
+from app.models import ModelRun, ModelVersion, MuzzleTemplate, IdentityQuery, Farm, FarmMembership
 from app.services import evidence_checks, events
 from app.services import media as m
 
@@ -73,9 +75,12 @@ def _process_asset(db, rec, asset) -> dict:
         raise FileNotFoundError(f"stored media missing for asset {asset.id}")
     with materialize(storage, asset.storage_key) as path:
         try:
-            res = analyze_file(path, asset.kind.value, asset.detected_mime, ml=get_settings().ml_enabled)
+            task = {RecordingPurpose.mobility: ["lameness"], RecordingPurpose.identity: ["muzzle_embed"],
+                    RecordingPurpose.body_condition: ["bcs"]}.get(rec.purpose)
+            res = analyze_file(path, asset.kind.value, asset.detected_mime, ml=get_settings().ml_enabled,
+                               tasks=task)
         except SandboxError as e:
-            raise RuntimeError(f"media sandbox: {e}") from e  # transient -> retried
+            raise RuntimeError(f"media sandbox: {e}") from e
     try:
         if not res.ok:
             if res.data.get("transient"):
@@ -114,7 +119,8 @@ def _process_asset(db, rec, asset) -> dict:
                    ResultStatus.inconclusive: "quality.unusable"}[status]
     _result(db, rec, "media_quality", m.QUALITY_VERSION, status, summary_key, details,
             ["limit.quality_heuristics_not_validated", "limit.quality_not_health"], asset=asset)
-    return {"asset": asset, "details": details, "presence": presence}
+    return {"asset": asset, "details": details, "presence": presence,
+            "models": res.data.get("models") or []}
 
 
 def _suitability(rec, processed: list[dict]) -> tuple[ResultStatus, list[dict]]:
@@ -163,6 +169,163 @@ def _ml_presence(db, rec, processed):
             {"reason": str(reason)[:200]}, ["limit.experimental_module"], classification="experimental")
 
 
+def _model_results(db, rec, processed, job_id):
+    """Persist sandbox results. Model decisions remain advisory and retries upsert by job/asset/task."""
+    if not job_id:
+        return
+    task_for = {RecordingPurpose.mobility: "lameness", RecordingPurpose.identity: "muzzle_embed",
+                RecordingPurpose.body_condition: "bcs"}.get(rec.purpose)
+    if not task_for:
+        return
+    for p in processed:
+        asset = p["asset"]
+        raw_models = p.get("models", [])
+        if isinstance(raw_models, dict):
+            models = {key: (dict(value, task=value.get("task", key)) if isinstance(value, dict) else {})
+                      for key, value in raw_models.items()}
+        else:
+            models = {m.get("task"): m for m in raw_models if isinstance(m, dict)}
+        result = models.get(task_for) or {"task": task_for, "status": "not_run", "error": "missing_task_result"}
+        md = result.get("model") or {}
+        ver = None
+        if md.get("name") and md.get("version") and md.get("sha256"):
+            ver = db.execute(sa.select(ModelVersion).where(ModelVersion.name == md["name"],
+                ModelVersion.version == md["version"], ModelVersion.sha256 == md["sha256"])).scalar_one_or_none()
+            if not ver:
+                ver = ModelVersion(name=md["name"], version=md["version"], sha256=md["sha256"], status="active")
+                db.add(ver); db.flush()
+        row = db.execute(sa.select(ModelRun).where(ModelRun.job_id == job_id,
+            ModelRun.media_asset_id == asset.id, ModelRun.task == task_for)).scalar_one_or_none()
+        status = result.get("status", "error")
+        if status not in ("ok", "abstained", "not_run", "error"):
+            status = "error"
+        quality = result.get("quality") or {}
+        if task_for == "lameness" and asset.kind == MediaKind.video:
+            d = p.get("details") or {}
+            quality = dict(quality)
+            quality["video_suitability_signal"] = {"usable_ratio": d.get("usable_ratio"),
+                "usable_frames": d.get("usable_frames"), "duration_s": d.get("duration_s"),
+                "movement_present": d.get("motion_p75") is not None and d.get("motion_p75") >= m.MOTION_MIN}
+        output = result.get("output")
+        uncertainty = result.get("uncertainty")
+        reason = str(result.get("error") or ("model_unavailable" if status == "not_run" else "processing_error"))[:200] if status == "error" else None
+        if row is None:
+            row = ModelRun(recording_id=rec.id, media_asset_id=asset.id, job_id=job_id, task=task_for,
+                           status=status, model_version_id=ver.id if ver else None, quality=quality,
+                           output=output, uncertainty=uncertainty, failure_reason=reason,
+                           timing_ms=result.get("timing_ms"))
+            db.add(row); db.flush()
+        else:
+            row.status, row.model_version_id, row.quality, row.output = status, ver.id if ver else None, quality, output
+            row.uncertainty, row.failure_reason, row.timing_ms = uncertainty, reason, result.get("timing_ms")
+        if not db.execute(sa.select(TimelineEvent.id).where(TimelineEvent.event_type == "model_run",
+                TimelineEvent.ref_type == "model_run", TimelineEvent.ref_id == row.id)).first():
+            events.timeline(db, rec.animal_id, event_type="model_run", ref_type="model_run", ref_id=row.id,
+                            summary={"task": task_for, "status": status})
+        actor = db.get(__import__("app.models", fromlist=["User"]).User, rec.created_by_id)
+        audit.record(db, action="model_run.completed", entity_type="model_run", entity_id=row.id, actor=actor,
+                     farm_id=rec.farm_id, details={"task": task_for, "status": status, "job_id": str(job_id)})
+        limits = ["limit.model_decision_support_only", {"lameness":"limit.lameness_small_training_set",
+                   "bcs":"limit.bcs_domain_gap_parlour_camera", "muzzle_embed":"limit.muzzle_similarity_not_probability"}[task_for]]
+        status_map = {"ok": ResultStatus.ok, "abstained": ResultStatus.inconclusive,
+                      "not_run": ResultStatus.not_run, "error": ResultStatus.error}
+        summary = (f"model.{task_for}.ok" if status == "ok" else
+                   "model.abstained" if status == "abstained" else "model.not_run" if status == "not_run" else "model.error")
+        existing_ar = db.execute(sa.select(AnalysisResult).where(AnalysisResult.recording_id == rec.id,
+                    AnalysisResult.processing_job_id == job_id, AnalysisResult.module == task_for,
+                    AnalysisResult.media_asset_id == asset.id)).scalar_one_or_none()
+        public_output = {k: v for k, v in output.items() if k != "embedding"} if isinstance(output, dict) else output
+        details = {"model_run_id": str(row.id), "quality": quality, "output": public_output,
+                   "uncertainty": uncertainty, "failure_reason": reason}
+        if existing_ar:
+            existing_ar.details, existing_ar.status, existing_ar.summary = details, status_map[status], summary
+            existing_ar.module_version = ver.version if ver else "n/a"
+            existing_ar.limitations = limits
+        else:
+            _result(db, rec, task_for, ver.version if ver else "n/a", status_map[status], summary, details,
+                    limits, asset=asset, classification="experimental")
+        if task_for == "muzzle_embed" and output and isinstance(output.get("embedding"), list):
+            _identity_match(db, rec, asset, row, ver, result, output)
+
+
+def _identity_match(db, rec, asset, run, ver, result, output):
+    from app.ml_registry import entry
+    import numpy as np
+    mode = getattr(rec, "identity_mode", None) or "enrol"
+    quality = result.get("quality") or {}
+    accepted = quality.get("decision") != "rejected"
+    digest = asset.sha256
+    dup = db.execute(sa.select(MuzzleTemplate).join(MediaAsset, MuzzleTemplate.media_asset_id == MediaAsset.id)
+                     .where(MediaAsset.sha256 == digest)).scalar_one_or_none() if digest else None
+    if mode == "enrol":
+        if accepted and not dup:
+            exists = db.execute(sa.select(MuzzleTemplate.id).where(MuzzleTemplate.media_asset_id == asset.id)).first()
+            if not exists:
+                db.add(MuzzleTemplate(animal_id=rec.animal_id, media_asset_id=asset.id,
+                    model_version_id=ver.id if ver else None, embedding=output["embedding"], quality=result.get("uncertainty") or {}))
+        status = "rejected_quality" if not accepted else "duplicate_of_enrolled_image" if dup else "candidates"
+        if not db.execute(sa.select(IdentityQuery.id).where(IdentityQuery.run_id == run.id)).first():
+            db.add(IdentityQuery(run_id=run.id, status=status, candidates=[], gallery_scope={}, thresholds={}, decision="undecided"))
+        return
+    from app.models import Farm
+    from app.core.deps import accessible_farm_ids_query
+    creator = db.get(__import__('app.models', fromlist=['User']).User, rec.created_by_id)
+    gallery = db.execute(sa.select(MuzzleTemplate).join(Animal, MuzzleTemplate.animal_id == Animal.id)
+        .where(Animal.farm_id.in_(accessible_farm_ids_query(creator, "health")))).scalars().all()
+    # Duplicate status is scoped to the requester's gallery, so it cannot reveal enrollment on an inaccessible farm.
+    dup = next((t for t in gallery if digest and db.get(MediaAsset, t.media_asset_id).sha256 == digest), None)
+    threshold = (entry("muzzle_embed") or {}).get("thresholds", {})
+    thresholds = {"accept": threshold.get("accept"), "review": threshold.get("review")}
+    status = "duplicate_of_enrolled_image" if dup else "no_enrolment" if not gallery else "candidates"
+    scored = {}
+    q = np.asarray(output["embedding"], dtype=float)
+    for t in gallery:
+        v = np.asarray(t.embedding, dtype=float); denom = np.linalg.norm(q) * np.linalg.norm(v)
+        if not denom: continue
+        sim = float(np.dot(q, v) / denom)
+        prior = scored.get(t.animal_id)
+        if prior is None or sim > prior["similarity"]:
+            animal = db.get(Animal, t.animal_id); farm = db.get(Farm, animal.farm_id)
+            band = "above_review_threshold" if sim >= (thresholds.get("review") or 1) else "below_threshold"
+            scored[t.animal_id] = {"animal_id": str(t.animal_id), "animal_label": animal.name or animal.local_id,
+                "farm_id": str(farm.id), "similarity": sim, "band": band,
+                "reference_media": [{"asset_id": str(t.media_asset_id)}]}
+    candidates = sorted(scored.values(), key=lambda c: c["similarity"], reverse=True)[:5]
+    for c in candidates:
+        c["band"] = "above_review_threshold" if c["similarity"] >= (thresholds.get("review") or 1) else "below_threshold"
+    qrow = db.execute(sa.select(IdentityQuery).where(IdentityQuery.run_id == run.id)).scalar_one_or_none()
+    if not qrow:
+        qrow = IdentityQuery(run_id=run.id, status=status, candidates=candidates,
+            gallery_scope={"farm_ids_count": len(set(db.get(Animal, t.animal_id).farm_id for t in gallery)),
+                           "animals_count": len(scored), "templates_count": len(gallery)}, thresholds=thresholds, decision="undecided")
+        db.add(qrow)
+
+
+def _record_terminal_model_errors(db, rec, job, reason):
+    task = {RecordingPurpose.mobility: "lameness", RecordingPurpose.identity: "muzzle_embed",
+            RecordingPurpose.body_condition: "bcs"}.get(rec.purpose)
+    if not task:
+        return
+    for asset in rec.media:
+        if asset.deleted_at is not None or asset.upload_status != UploadStatus.stored:
+            continue
+        row = db.execute(sa.select(ModelRun).where(ModelRun.job_id == job.id,
+            ModelRun.media_asset_id == asset.id, ModelRun.task == task)).scalar_one_or_none()
+        if row is None:
+            row = ModelRun(recording_id=rec.id, media_asset_id=asset.id, job_id=job.id, task=task,
+                status="error", quality={}, output=None, uncertainty=None, failure_reason=str(reason)[:200])
+            db.add(row); db.flush()
+        else:
+            row.status, row.failure_reason = "error", str(reason)[:200]
+        _result(db, rec, task, "n/a", ResultStatus.error, "model.error",
+            {"model_run_id": str(row.id), "failure_reason": str(reason)[:200]},
+            ["limit.model_decision_support_only", "limit.model_execution_failed"], asset=asset,
+            classification="experimental")
+        actor = db.get(__import__("app.models", fromlist=["User"]).User, rec.created_by_id)
+        audit.record(db, action="model_run.completed", entity_type="model_run", entity_id=row.id,
+            actor=actor, farm_id=rec.farm_id, details={"task": task, "status": "error", "job_id": str(job.id)})
+
+
 def run_pipeline(db, rec: RecordingSession, job_id=None) -> RecordingStatus:
     # A retry of the SAME job replaces that job's partial output; earlier jobs' results stay as history.
     _CURRENT_JOB[rec.id] = job_id
@@ -190,12 +353,7 @@ def run_pipeline(db, rec: RecordingSession, job_id=None) -> RecordingStatus:
             ["limit.duplicate_is_not_fraud"])
 
     _ml_presence(db, rec, processed)
-
-    if rec.purpose == RecordingPurpose.mobility:
-        _result(db, rec, "gait_screening", "n/a", ResultStatus.not_run, "gait.not_available",
-                {"reason": "No validated lameness model for Indian cattle/buffalo is available in this build. "
-                           "The walking video is stored for veterinary review."},
-                ["limit.no_validated_gait_model"], classification="experimental")
+    _model_results(db, rec, processed, job_id)
 
     if rec.observation_id:
         ta = db.execute(sa.select(TriageAssessment).where(TriageAssessment.observation_id == rec.observation_id)).scalar()
@@ -291,6 +449,7 @@ def process_recording(recording_id: str, job_id: str) -> str:
                 raise  # RQ schedules the retry
             job.status = JobStatus.failed
             job.finished_at = datetime.now(timezone.utc)
+            _record_terminal_model_errors(db, rec, job, f"{e.__class__.__name__}: {e}")
             _finish(db, rec, job, RecordingStatus.FAILED, detail="processing_error_after_retries")
             db.commit()
             raise
