@@ -178,7 +178,9 @@ test('journey 3: body photo → BCS with scale and uncertainty → vet correctio
 test('journey 4: insurance case → model output as decision support → evidence request → farmer response → human decision → report', async ({ page, request }) => {
   const f = await newFarmer(request, 'Insurance Journey'); const cow = await animal(request, f, 'I-1')
   await request.post(`/api/v1/farms/${f.farm.id}/grants`, { headers: f.h, data: { organisation_id: await orgId(request, f, 'insurer'), can_view_profile: true, can_view_media: true, can_review_insurance: true } })
-  const kase = await (await request.post('/api/v1/insurance/cases', { headers: f.h, data: { animal_id: cow.id, case_type: 'claim', description: 'Cow limping since last week' } })).json()
+  const created = await request.post('/api/v1/insurance/cases', { headers: f.h, data: { animal_id: cow.id, case_type: 'injury_claim', description: 'Cow limping since last week' } })
+  expect(created.status()).toBe(201)
+  const kase = await created.json()
   await useToken(page, f.token)
   // A walking video recorded for the case and an unrelated private body photo of the same animal.
   await record(page, cow.id, /Walking video/, ['walk_ubc_5087.mp4'], { caseId: kase.id })
@@ -204,24 +206,29 @@ test('journey 4: insurance case → model output as decision support → evidenc
   // Farmer responds from the case page with a new walking video linked to the case.
   await useToken(page, f.token); await page.goto(`/insurance/${kase.id}`)
   await expect(page.getByText('More evidence needed').first()).toBeVisible()
+  // The response from the case page is insurance evidence (purpose fixed by the case link): it is stored and
+  // checked but runs no model, so the insurer still sees exactly one model output.
   await page.getByRole('link', { name: /Add photos \/ video/ }).click()
-  await page.getByRole('button', { name: /Walking video/ }).click()
+  await expect(page.getByText('Insurance evidence').first()).toBeVisible()
   await page.locator('input[type=file][multiple]').setInputFiles(media('walk_ubc_5087.mp4'))
   await page.getByRole('button', { name: /Send recording/ }).click()
-  await expect(page.getByTestId('model-run-card')).toHaveCount(1, { timeout: 300_000 })
+  await expect(page).toHaveURL(/\/recordings\/[0-9a-f-]+$/, { timeout: 60_000 })
+  await expect(page.getByText('Result ready')).toBeVisible({ timeout: 300_000 })
+  const evidence = (await (await request.get(`/api/v1/insurance/cases/${kase.id}`, { headers: { Authorization: `Bearer ${insurer}` } })).json()).evidence
+  expect(evidence.length).toBeGreaterThanOrEqual(1)
 
   await useToken(page, insurer); await page.goto(`/staff/cases/${kase.id}`)
-  await expect(page.getByTestId('model-run-card')).toHaveCount(2)
+  await expect(page.getByTestId('model-run-card')).toHaveCount(1)
   await page.getByRole('button', { name: 'Record decision' }).click()
-  await page.getByLabel('Reason (required)').fill('Reviewed both walking videos and the vet history; decision by a person')
+  await page.getByLabel('Reason (required)').fill('Reviewed the walking video, the new evidence and the history; decision by a person')
   await page.getByRole('button', { name: 'Submit' }).click()
-  await expect(page.getByText('Reviewed both walking videos and the vet history; decision by a person').first()).toBeVisible()
+  await expect(page.getByText('Reviewed the walking video, the new evidence and the history; decision by a person').first()).toBeVisible()
 
   const report = await request.get(`/api/v1/insurance/cases/${kase.id}/report`, { headers: { Authorization: `Bearer ${insurer}` } })
   expect(report.status()).toBe(200)
   const html = await report.text()
   expect(html).toContain('Model outputs (decision support only)')
   expect(html).toContain('maaducare-lameness-gait')
-  expect(html).toContain('Reviewed both walking videos and the vet history; decision by a person')
+  expect(html).toContain('Reviewed the walking video, the new evidence and the history; decision by a person')
   expect(html).not.toContain('embedding')
 })
