@@ -48,3 +48,14 @@ def test_query_ranks_allowed_candidates_and_reports_duplicate_image(client,make_
     assert [c["band"] for c in candidates]==["above_review_threshold","above_review_threshold"]
     assert out["identity"]["status"]=="duplicate_of_enrolled_image" # query bytes equal enrolled A1 image
     monkeypatch.setattr("app.ml_registry.entry",original_entry)
+
+
+def test_enrol_duplicate_check_never_reveals_or_blocks_on_another_farm(client,make_farmer,jpeg_a,monkeypatch):
+    one,two=make_farmer("One"),make_farmer("Two"); a1=add_animal(client,one); a2=add_animal(client,two)
+    r1=_mode_photo(client,one,a1["id"],jpeg_a,"enrol",monkeypatch)
+    r2=_mode_photo(client,two,a2["id"],jpeg_a,"enrol",monkeypatch)  # same bytes, unrelated farm
+    for rec,f in ((r1,one),(r2,two)):
+        run=client.get(f"/api/v1/recordings/{rec}/model-runs",headers=f["headers"]).json()[0]
+        assert run["identity"]["status"]=="enrolled" and run["next_step"]=="next.identity.enrolled"
+    with SessionLocal() as db:
+        assert sorted(str(t.animal_id) for t in db.execute(sa.select(MuzzleTemplate)).scalars())==sorted([a1["id"],a2["id"]])

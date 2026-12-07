@@ -564,6 +564,8 @@ export const en = {
   'model.identity.status.duplicate_of_enrolled_image': 'This is the same image as an enrolled photo.',
   'model.identity.status.rejected_quality': 'Photo quality was rejected.',
   'model.identity.status.candidates': 'Candidates for review',
+  'model.identity.status.enrolled': 'Photo enrolled for this animal.',
+  'next.identity.enrolled': 'This muzzle photo is enrolled. Enrol 2–3 photos from different moments for better matching.',
   'model.identity.status.no_match': 'No enrolled animal is similar enough to review. This may be an animal that is not enrolled.',
   'next.identity.no_match': 'No enrolled animal reached the review threshold. Treat this as possibly a new or unenrolled animal and check it in person; enrol it if it is yours.',
   'next.lameness.no_concern': 'No concern was flagged. If you remain concerned, contact a veterinarian.',

@@ -32,9 +32,9 @@ export function Button({
   )
 }
 
-export function Card({ children, className, as = 'div' }: { children: ReactNode; className?: string; as?: 'div' | 'section' }) {
+export function Card({ children, className, as = 'div', 'data-testid': testId }: { children: ReactNode; className?: string; as?: 'div' | 'section'; 'data-testid'?: string }) {
   const C = as
-  return <C className={clsx('rounded-2xl border border-line bg-white p-4 shadow-[0_1px_0_rgba(0,0,0,0.03)]', className)}>{children}</C>
+  return <C data-testid={testId} className={clsx('rounded-2xl border border-line bg-white p-4 shadow-[0_1px_0_rgba(0,0,0,0.03)]', className)}>{children}</C>
 }
 
 export function PageHeader({ title, back, action }: { title: string; back?: string; action?: ReactNode }) {

@@ -108,7 +108,7 @@ responses are the existing signed URLs (`app/api/serial.py`), issued per request
   model output is never overwritten; the newest correction is shown as "vet-corrected" beside the model value.
 - `GET /animals/{animal_id}/muzzle-templates` → `{count, items: [{id, media_asset_id, thumb_url, quality_score,
   model_version, created_at}]}`; `DELETE /muzzle-templates/{id}` (farm owner or staff with write scope; audited).
-- `IdentityQueryOut`: `id, run_id, status (candidates|no_match|no_enrolment|duplicate_of_enrolled_image|rejected_quality),
+- `IdentityQueryOut`: `id, run_id, status (enrolled|candidates|no_match|no_enrolment|duplicate_of_enrolled_image|rejected_quality),
   gallery_scope {farm_ids_count, animals_count, templates_count}, thresholds {accept, review}, candidates:
   [{animal_id, animal_label, farm_id, similarity, band, reference_media: [{asset_id, thumb_url}]}],
   query_media {asset_id, thumb_url}, decision (undecided|confirmed|rejected), decision_by, decision_note,

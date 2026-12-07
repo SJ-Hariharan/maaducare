@@ -255,21 +255,25 @@ def _identity_match(db, rec, asset, run, ver, result, output):
     quality = result.get("quality") or {}
     accepted = quality.get("decision") != "rejected"
     digest = asset.sha256
+    from app.core.deps import accessible_farm_ids_query
+    creator = db.get(__import__('app.models', fromlist=['User']).User, rec.created_by_id)
+    # Duplicate detection is scoped to farms the requester may see: an enrolment on another farm must neither be
+    # revealed nor block this farmer's own enrolment.
     dup = db.execute(sa.select(MuzzleTemplate).join(MediaAsset, MuzzleTemplate.media_asset_id == MediaAsset.id)
-                     .where(MediaAsset.sha256 == digest)).scalar_one_or_none() if digest else None
+                     .join(Animal, MuzzleTemplate.animal_id == Animal.id)
+                     .where(MediaAsset.sha256 == digest, Animal.farm_id.in_(accessible_farm_ids_query(creator, "health")))
+                     .limit(1)).scalar_one_or_none() if digest else None
     if mode == "enrol":
         if accepted and not dup:
             exists = db.execute(sa.select(MuzzleTemplate.id).where(MuzzleTemplate.media_asset_id == asset.id)).first()
             if not exists:
                 db.add(MuzzleTemplate(animal_id=rec.animal_id, media_asset_id=asset.id,
                     model_version_id=ver.id if ver else None, embedding=output["embedding"], quality=result.get("uncertainty") or {}))
-        status = "rejected_quality" if not accepted else "duplicate_of_enrolled_image" if dup else "candidates"
+        status = "rejected_quality" if not accepted else "duplicate_of_enrolled_image" if dup else "enrolled"
         if not db.execute(sa.select(IdentityQuery.id).where(IdentityQuery.run_id == run.id)).first():
             db.add(IdentityQuery(run_id=run.id, status=status, candidates=[], gallery_scope={}, thresholds={}, decision="undecided"))
         return
     from app.models import Farm
-    from app.core.deps import accessible_farm_ids_query
-    creator = db.get(__import__('app.models', fromlist=['User']).User, rec.created_by_id)
     gallery = db.execute(sa.select(MuzzleTemplate).join(Animal, MuzzleTemplate.animal_id == Animal.id)
         .where(Animal.farm_id.in_(accessible_farm_ids_query(creator, "health")))).scalars().all()
     # Duplicate status is scoped to the requester's gallery, so it cannot reveal enrollment on an inaccessible farm.

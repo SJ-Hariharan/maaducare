@@ -117,6 +117,10 @@ export function RecordingResultPage() {
   const { t, lang } = useI18n()
   const { data: rec, isLoading, error, refetch } = useRecording(id)
   const modelRuns = useQuery({ queryKey: ['model-runs-recording', id], queryFn: () => getRecordingModelRuns(id), enabled: !!id, refetchInterval: () => rec && ACTIVE_STATES.includes(rec.status) ? 3000 : false })
+  // Polling stops once processing ends; fetch once more on every status change so results written by the final
+  // job step are never missed.
+  const refetchRuns = modelRuns.refetch
+  useEffect(() => { if (rec?.status) void refetchRuns() }, [rec?.status, refetchRuns])
   const auth = useAuth()
   const user = auth?.user
   const correctionAccess = useQuery({ queryKey: ['animal-correction-access', rec?.animal_id], queryFn: () => api<Animal>(`/animals/${rec!.animal_id}`), enabled: !!rec?.animal_id && user?.role === 'vet', retry: false })

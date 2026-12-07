@@ -10,7 +10,7 @@ export interface CorrectionIn { value: number | string; note: string }
 export interface IdentityDecisionIn { decision: 'confirmed' | 'rejected' | 'undecided'; candidate_animal_id?: string; note: string }
 export interface IdentityCandidate { animal_id: string; animal_label: string; farm_id: string; similarity: number; band: 'above_review_threshold' | 'below_threshold' | 'no_enrolment'; reference_media: { asset_id: string; thumb_url: string }[] }
 export interface IdentityQueryOut {
-  id: string; run_id: string; status: 'candidates' | 'no_match' | 'no_enrolment' | 'duplicate_of_enrolled_image' | 'rejected_quality'
+  id: string; run_id: string; status: 'enrolled' | 'candidates' | 'no_match' | 'no_enrolment' | 'duplicate_of_enrolled_image' | 'rejected_quality'
   gallery_scope: { farm_ids_count: number; animals_count: number; templates_count: number }
   thresholds: { accept: number; review: number }; candidates: IdentityCandidate[]
   query_media: { asset_id: string; thumb_url: string }; decision: IdentityDecision; decision_by: string | null; decision_note: string | null; decided_at: string | null
