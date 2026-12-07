@@ -86,3 +86,36 @@ uncertainty too high). The farmer must get the specific `quality.reason` and a r
   veterinary next step. Triage/referral wording only; never a diagnosis.
 - Model outputs and evidence flags never change an insurance case status or decide a claim.
 - New strings in `en.ts` and `ta.ts`.
+
+## 7. HTTP API (M implements, U consumes; mirror every shape in `frontend/src/api/types.ts`)
+All endpoints use the existing auth, `get_*_or_404` and grant scopes; anything inaccessible is 404. Media links in
+responses are the existing signed URLs (`app/api/serial.py`), issued per requesting user.
+
+- `RecordingPurpose` gains `body_condition`. `RecordingCreate` gains `identity_mode: "enrol" | "query" | null`
+  (required when purpose is `identity`, rejected otherwise; default `enrol` for older clients).
+  Worker task by purpose: mobility→`lameness`, identity→`muzzle_embed`, body_condition→`bcs`, health/insurance→none.
+- `ModelRunOut`: `id, recording_id, animal_id, media_asset_ids[], task, status (ok|abstained|not_run|error),
+  model {name, version, sha256} | null, quality {decision, checks[], reason}, output {}, uncertainty {},
+  failure_reason | null, limitations[], next_step (i18n key, e.g. "next.lameness.likely_lame"), created_at,
+  corrections: CorrectionOut[], identity: IdentityQueryOut | null`.
+- `GET /recordings/{rec_id}/model-runs` → `ModelRunOut[]`; `GET /animals/{animal_id}/model-runs` → history,
+  newest first. Each run also appears in the animal timeline (`event_type: "model_run"`).
+- `POST /model-runs/{run_id}/corrections` `{value: number | string, note: string}`: vet, or staff with health write
+  scope on the farm. lameness → `no_concern|possible_concern|likely_lame` or a score 1–5; bcs → 1.0–5.0 in steps of
+  0.25. Returns `CorrectionOut {id, run_id, reviewer_id, reviewer_name, value, note, created_at}`. Audited; the
+  model output is never overwritten; the newest correction is shown as "vet-corrected" beside the model value.
+- `GET /animals/{animal_id}/muzzle-templates` → `{count, items: [{id, media_asset_id, thumb_url, quality_score,
+  model_version, created_at}]}`; `DELETE /muzzle-templates/{id}` (farm owner or staff with write scope; audited).
+- `IdentityQueryOut`: `id, run_id, status (candidates|no_enrolment|duplicate_of_enrolled_image|rejected_quality),
+  gallery_scope {farm_ids_count, animals_count, templates_count}, thresholds {accept, review}, candidates:
+  [{animal_id, animal_label, farm_id, similarity, band, reference_media: [{asset_id, thumb_url}]}],
+  query_media {asset_id, thumb_url}, decision (undecided|confirmed|rejected), decision_by, decision_note,
+  decided_at`. Only animals the requester may view are listed.
+- `POST /identity-queries/{id}/decision` `{decision: "confirmed"|"rejected"|"undecided", candidate_animal_id?, note}`
+  → `IdentityQueryOut`. Records a human judgement plus audit only: never merges animals, changes ownership, links
+  identifiers or changes a case.
+- `CaseDetailOut` gains `model_runs: ModelRunOut[]` (runs on the case animal's recordings within the grant) and
+  `identity_queries: IdentityQueryOut[]`. The case report export includes them under "Model outputs (decision
+  support only)" with model versions, quality, uncertainty and limitations.
+- Insurer evidence request/response/decision use the existing case `actions` endpoints. Model runs never change case
+  status.
