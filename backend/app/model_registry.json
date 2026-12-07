@@ -7,7 +7,7 @@
       "version": "1.0.0",
       "enabled": true,
       "file": "lameness_gait_v1.json",
-      "sha256": "745ac53867c53375b6c06c227a3a0309ded6b21445fd2cb5ab0f173a06000548",
+      "sha256": "e4ea87b17ff37e8e19dd5fb006047566eff9c7cb4dd68b95006855e6126a27c0",
       "extra_files": {
         "segmenter": {
           "file": "cow_segmenter_lraspp_v1.onnx",

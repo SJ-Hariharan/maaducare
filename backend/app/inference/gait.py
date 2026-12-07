@@ -144,7 +144,7 @@ def extract(labels: list[np.ndarray], fps: float, seconds: float, luma: float, b
         sel = (u >= 0.25) & (u <= 0.75) & (top < 1)
         if sel.sum() >= 5:
             coef = np.polyfit(u[sel], top[sel], 2)
-            arch.append(-coef[0])  # positive = topline higher in the middle (arched back)
+            arch.append(coef[0])  # image y grows downward: an arched back (topline higher mid-body) gives a > 0
             bump.append(float(np.std(top[sel] - np.polyval(coef, u[sel]))))
         hs = (u >= 0.85) & (top < 1)
         head.append(float(top[hs].min()) if hs.any() else np.nan)
