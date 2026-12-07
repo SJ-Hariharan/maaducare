@@ -1,6 +1,15 @@
 # Secret files for deploy/compose.prod.yml (create on the server, never in Git)
 
-Directory `${MC_SECRETS_DIR}` (e.g. `/etc/maaducare/secrets`), `chmod 0700`, files `chmod 0400`, owned by root.
+Directory `${MC_SECRETS_DIR}` (e.g. `/etc/maaducare/secrets`), owned by root. Compose bind-mounts these files
+with their **host** ownership and mode (no uid/gid/mode remapping outside Swarm), and the containers do not run
+as root, so the files must be group-readable by gid 10001 (the app user's group, also used by redis and
+prometheus in `compose.prod.yml`):
+```bash
+sudo groupadd --gid 10001 maaducare-secrets 2>/dev/null || true
+sudo chown root:10001 /etc/maaducare/secrets && sudo chmod 0750 /etc/maaducare/secrets
+sudo chown root:10001 /etc/maaducare/secrets/* && sudo chmod 0440 /etc/maaducare/secrets/*
+sudo chown root:root /etc/maaducare/secrets/pg_password && sudo chmod 0400 /etc/maaducare/secrets/pg_password
+```
 Generate random values on the server, for example `python3 -c "import secrets;print(secrets.token_urlsafe(48))"`.
 
 | File | Content |

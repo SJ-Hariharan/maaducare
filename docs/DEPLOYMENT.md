@@ -62,8 +62,23 @@ job finish; the sweeper (separate spawned process) re-enqueues anything interrup
 5. `cp deploy/prod.env.example deploy/prod.env`; fill domain, image digests, bucket, region, contacts, weather provider.
 6. DNS A/AAAA record → VM. `docker compose -f deploy/compose.prod.yml --env-file deploy/prod.env up -d`.
 7. Check: `https://<domain>/api/ready` 200; `docker compose … ps` all healthy; `check-config` passes inside `api`.
-8. Install `deploy/cron.example` (heat sweep, backups, audit anchor, reconcile) and log shipping; set up alerts (OPERATIONS.md).
+   Create the first operator and the institutional accounts (there are no demo accounts in production):
+   `docker compose … exec api python -m app.cli create-organisation --name "<org>" --kind veterinary|insurer|cooperative|ngo`,
+   then `create-staff --role vet|insurer|coop_admin|platform_admin --phone … --name … [--org-id …]`. Each prints a
+   one-time password to hand over out of band; `reset-password <phone>` is operator-assisted recovery (verify identity first).
+8. Install `deploy/cron.example` (heat sweep, backups, audit anchor, reconcile) and log shipping; start monitoring
+   (`--profile monitoring`: Prometheus scraping the API with `deploy/monitoring/alerts.yml`) and connect alert routing.
 9. Run a restore drill into a separate empty database (BACKUP_RESTORE.md) before admitting real farmers.
+
+## Rehearsal of this topology on one machine
+`deploy/rehearsal/run.sh` builds the images and runs `compose.prod.yml` unchanged plus `deploy/rehearsal/compose.rehearsal.yml`
+(edge on 127.0.0.1:8443 with Caddy's internal CA; a SeaweedFS S3 endpoint with TLS from a throwaway CA and SSE-S3
+standing in for the bucket; throwaway secrets). It then checks, through the TLS edge only: production config
+refusal, `check-config` inside the api, headers, farmer upload → worker → isolated sandbox → encrypted objects,
+cross-farmer 404, signed range reads, Prometheus scraping and rule health, operator creation by CLI, encrypted
+backup + verify, isolated `restore-test`, erasure + `ledger-export`, and disaster recovery with `restore-apply` into a
+new database and a new bucket, after which the restored stack serves farmer 1's data and keeps farmer 2 erased.
+`deploy/rehearsal/run.sh down` removes everything. Results: progress.md.
 
 ## Provider-specific choices still needed (operator)
 Hosting provider and region; VM size; managed PostgreSQL vs container (managed recommended for PITR and

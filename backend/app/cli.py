@@ -15,7 +15,8 @@ verify-restored     (internal, used by restore-test) audit chain + reconcile on 
 reapply-erasures    Re-run every erasure recorded in the erasure ledger (after restoring a backup).
 revoke-sessions ID [--deactivate]  Sign a user out everywhere (incident response); optionally deactivate.
 generate-backup-key Print a new random base64 backup key (store it in the secret manager, not with backups).
-restore-apply DIR --confirm-empty-target [--media from-backup|keep-existing]
+ledger-export DIR    Copy the erasure ledger to DIR (then off-host) after every executed erasure.
+restore-apply DIR --confirm-empty-target [--media from-backup|keep-existing] [--ledger-dir DIR]
                     Disaster recovery into the configured EMPTY database/storage + erasure re-application.
 
 Accounts (operator; every command is audited; the operating organisation verifies identity first):
@@ -237,10 +238,21 @@ def restore_apply_cmd() -> None:
     ap.add_argument("--confirm-empty-target", action="store_true", required=True,
                     help="acknowledge that the configured database and storage are the NEW, empty restore target")
     ap.add_argument("--media", choices=["from-backup", "keep-existing"], default="from-backup")
+    ap.add_argument("--ledger-dir", default=None, help="off-host copy made by ledger-export (merged with the live ledger)")
     a = ap.parse_args(sys.argv[2:])
-    r = restore_apply(Path(a.backup_dir), media=a.media)
+    r = restore_apply(Path(a.backup_dir), media=a.media, ledger_dir=Path(a.ledger_dir) if a.ledger_dir else None)
     _json(r)
     sys.exit(0 if r["ok"] else 2)
+
+
+def ledger_export() -> None:
+    from pathlib import Path
+
+    from app.ops.backup import export_ledger
+
+    if len(sys.argv) < 3:
+        sys.exit("usage: ledger-export <dir>")
+    print(f"exported {export_ledger(Path(sys.argv[2]))} erasure ledger entries")
 
 
 def reapply_erasures() -> None:
@@ -394,7 +406,7 @@ def generate_backup_key() -> None:
 COMMANDS = {"seed-demo": seed_demo, "heat-sweep": heat_sweep, "sweep": sweep, "check-config": check_config,
             "ops-check": ops_check, "storage-reconcile": storage_reconcile, "audit-anchor": audit_anchor,
             "verify-restored": verify_restored, "backup-create": backup_create, "backup-verify": backup_verify,
-            "backup-prune": backup_prune, "restore-test": restore_test_cmd, "restore-apply": restore_apply_cmd, "reapply-erasures": reapply_erasures, "revoke-sessions": revoke_sessions,
+            "backup-prune": backup_prune, "restore-test": restore_test_cmd, "restore-apply": restore_apply_cmd, "ledger-export": ledger_export, "reapply-erasures": reapply_erasures, "revoke-sessions": revoke_sessions,
             "generate-backup-key": generate_backup_key, "create-organisation": create_organisation,
             "list-organisations": list_organisations, "create-staff": create_staff, "reset-password": reset_password}
 

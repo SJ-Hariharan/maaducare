@@ -1,0 +1,45 @@
+# Rehearsal overlay for deploy/compose.prod.yml — DISPOSABLE, local only (deploy/rehearsal/run.sh).
+# Differences from production, all deliberate:
+#   * edge publishes only 127.0.0.1:${REH_HTTPS_PORT}; Caddy uses its internal CA (local_certs) instead of ACME
+#   * an S3-compatible store (SeaweedFS, TLS with a throwaway CA, SSE-S3 enabled) stands in for the cloud bucket
+#   * secrets are throwaway files in ${MC_SECRETS_DIR} (world-readable inside the temp dir so the non-root
+#     containers can read the bind-mounted files on Docker Desktop)
+services:
+  edge:
+    ports: !override ["127.0.0.1:${REH_HTTPS_PORT:-8443}:443"]
+    volumes: !override ["${REH_DIR}/Caddyfile:/etc/caddy/Caddyfile:ro", "caddy_data:/data", "caddy_config:/config"]
+
+  s3:
+    image: chrislusf/seaweedfs:latest@sha256:01e431db4f26c46be5c9a038e52931e7a067066b4d1fa3cbf08f720481f8466d
+    command: ["server", "-dir=/data", "-s3", "-s3.port=8333", "-s3.port.https=443", "-s3.config=/c/s3.json",
+              "-s3.cert.file=/c/s3.crt", "-s3.key.file=/c/s3.key"]
+    volumes: ["${REH_DIR}/s3:/c:ro", "${REH_DIR}/s3/security.toml:/etc/seaweedfs/security.toml:ro", "s3data:/data"]
+    networks: {egress: {aliases: [s3.rehearsal.test]}}
+
+  migrate: &s3client
+    environment:
+      AWS_CA_BUNDLE: /run/secrets/rehearsal_ca
+      AWS_CONFIG_FILE: /run/secrets/rehearsal_aws_config
+    secrets: [rehearsal_ca, rehearsal_aws_config]
+    networks: [data, egress]   # migrate needs no egress in production; here it shares the S3 client settings
+  api:
+    <<: *s3client
+    networks: [app, data, egress]
+    depends_on: {s3: {condition: service_started}}
+  worker:
+    <<: *s3client
+    networks: [data, egress]
+    depends_on: {s3: {condition: service_started}}
+  backup:
+    environment:
+      AWS_CA_BUNDLE: /run/secrets/rehearsal_ca
+      AWS_CONFIG_FILE: /run/secrets/rehearsal_aws_config
+      MC_BACKUP_INCLUDE_MEDIA: "true"
+    secrets: [rehearsal_ca, rehearsal_aws_config]
+
+volumes:
+  s3data: {}
+
+secrets:
+  rehearsal_ca: {file: "${REH_DIR}/s3/ca.crt"}
+  rehearsal_aws_config: {file: "${REH_DIR}/s3/aws_config"}

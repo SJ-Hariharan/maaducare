@@ -1,0 +1,53 @@
+# Proposed alert thresholds (operator decision; see docs/OPERATIONS.md §2). Every metric is produced by
+# backend/app/core/metrics.py. -1 means "never happened / not measurable".
+groups:
+  - name: maaducare
+    rules:
+      - alert: ApiDown
+        expr: up{job="maaducare-api"} == 0
+        for: 5m
+        labels: {severity: page}
+        annotations: {summary: "API metrics endpoint unreachable"}
+      - alert: DatabaseDown
+        expr: maaducare_database_up == 0
+        for: 2m
+        labels: {severity: page}
+      - alert: RedisDown
+        expr: maaducare_redis_up == 0
+        for: 2m
+        labels: {severity: page}
+      - alert: ProcessingQueueStuck
+        expr: maaducare_oldest_queued_job_age_s > 900
+        for: 10m
+        labels: {severity: page}
+        annotations: {summary: "Recordings have waited > 15 min for the worker"}
+      - alert: ManyFailedJobs
+        expr: maaducare_jobs_failed_24h > 20
+        labels: {severity: ticket}
+      - alert: MediaSandboxSilent
+        expr: maaducare_sandbox_heartbeat_age_s < 0 or maaducare_sandbox_heartbeat_age_s > 300
+        for: 10m
+        labels: {severity: page}
+        annotations: {summary: "media-sandbox heartbeat missing or older than 5 min"}
+      - alert: BackupMissingOrStale
+        expr: maaducare_backup_last_success_age_s < 0 or maaducare_backup_last_success_age_s > 93600
+        for: 30m
+        labels: {severity: ticket}
+        annotations: {summary: "No successful backup in the last 26 h"}
+      - alert: RestoreTestStale
+        expr: maaducare_restore_test_last_ok == 0 or maaducare_restore_test_last_success_age_s > 2764800
+        for: 1h
+        labels: {severity: ticket}
+        annotations: {summary: "No passing restore-test in 32 days"}
+      - alert: MediaPendingPurge
+        expr: maaducare_media_pending_purge > 0
+        for: 6h
+        labels: {severity: ticket}
+        annotations: {summary: "Deleted media not yet purged from storage (retry/reconcile)"}
+      - alert: PrivacyRequestsOverdue
+        expr: maaducare_privacy_requests_overdue > 0
+        labels: {severity: ticket}
+      - alert: LowStorageSpace
+        expr: maaducare_storage_free_bytes >= 0 and maaducare_storage_free_bytes < 5e9
+        for: 30m
+        labels: {severity: ticket}

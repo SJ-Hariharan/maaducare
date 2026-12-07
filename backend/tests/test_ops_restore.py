@@ -120,3 +120,14 @@ def test_operator_password_reset_ends_sessions(client, make_farmer, monkeypatch,
     assert client.get("/api/v1/auth/me", headers=f["headers"]).status_code == 401  # old token revoked
     assert client.post("/api/v1/auth/login", json={"phone": me.json()["phone"],
                                                    "password": out["one_time_password"]}).status_code == 200
+
+
+def test_ledger_export_roundtrip(client, tmp_path):
+    from app.services.privacy import write_ledger
+    import uuid
+
+    rid, uid = uuid.uuid4(), uuid.uuid4()
+    write_ledger(rid, uid, True)
+    assert backup.export_ledger(tmp_path / "l") == 1
+    led = backup._ledger_from_dir(tmp_path / "l")
+    assert led[str(rid)]["user_id"] == str(uid)

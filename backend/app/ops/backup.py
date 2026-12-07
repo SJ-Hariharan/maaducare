@@ -289,7 +289,35 @@ def _db_is_empty(url: str) -> bool:
         eng.dispose()
 
 
-def restore_apply(bdir: Path, media: str = "from-backup") -> dict:
+def export_ledger(dest: Path) -> int:
+    """Copy the erasure ledger (user UUIDs, request ids, timestamps — no other personal data) to a directory the
+    operator then copies off-host. Run after every executed erasure, so a total loss of database AND bucket
+    still cannot resurrect an erased person (``restore-apply --ledger-dir``)."""
+    from app.services.privacy import read_ledger
+
+    dest.mkdir(parents=True, exist_ok=True)
+    n = 0
+    for e in read_ledger():
+        rid = str(e["request_id"])
+        if not rid.replace("-", "").isalnum():
+            continue
+        (dest / f"{rid}.json").write_text(json.dumps(e))
+        n += 1
+    return n
+
+
+def _ledger_from_dir(d: Path) -> dict:
+    out = {}
+    for f in sorted(d.glob("*.json")):
+        try:
+            e = json.loads(f.read_text())
+            out[str(e["request_id"])] = e
+        except (ValueError, KeyError):
+            raise BackupError(f"unreadable ledger file {f.name}")
+    return out
+
+
+def restore_apply(bdir: Path, media: str = "from-backup", ledger_dir: Path | None = None) -> dict:
     """Disaster recovery: restore a backup into the CONFIGURED database and storage, which must be empty
     (a newly provisioned database; an empty bucket/directory — the erasure ledger may already be there).
     Then re-apply every erasure in the ledger (the live ledger plus the backup's), so a restore never brings
@@ -303,6 +331,8 @@ def restore_apply(bdir: Path, media: str = "from-backup") -> dict:
     from app.core.db import SessionLocal
     from app.core.storage import get_storage
     from app.services.privacy import erase_user, read_ledger
+    from app.models import PrivacyRequest
+    from app.models.privacy import PrivacyRequestStatus
     from app.services.storage_ops import reconcile
 
     if media not in ("from-backup", "keep-existing"):
@@ -326,6 +356,8 @@ def restore_apply(bdir: Path, media: str = "from-backup") -> dict:
     elif not existing_media:
         raise BackupError("--media keep-existing given, but the configured storage holds no media")
     live_ledger = {e["request_id"]: e for e in read_ledger()}  # before anything from the backup is written
+    if ledger_dir is not None:
+        live_ledger.update(_ledger_from_dir(ledger_dir))
     report: dict = {"backup": bdir.name, "media": media, "checks": {}}
     with tempfile.TemporaryDirectory(prefix="mc_ra_") as tmp:
         dump = Path(tmp) / "db.dump"
@@ -353,12 +385,21 @@ def restore_apply(bdir: Path, media: str = "from-backup") -> dict:
             db.commit()
             reapplied.append({"request_id": e["request_id"], "complete": bool(res.get("complete", True)),
                               "media_purged": res.get("media_purged", 0)})
+            pr = db.get(PrivacyRequest, uuid.UUID(e["request_id"]))
+            if pr is not None and pr.status != PrivacyRequestStatus.completed and e.get("complete"):
+                # the backup predates the erasure: the request was open then, it is executed now
+                pr.status = PrivacyRequestStatus.completed
+                pr.completed_at = datetime.fromisoformat(e["executed_at"]) if e.get("executed_at") else datetime.now(timezone.utc)
+                db.commit()
         audit.record(db, action="ops.restore_applied", entity_type="system", entity_id=None,
                      details={"backup": bdir.name, "media": media, "erasures_reapplied": len(reapplied)})
         db.commit()
         chain = audit.verify_chain(db)
         rec = reconcile(db)
     report["erasures_reapplied"] = reapplied
+    for e in ledger.values():  # make the restored storage carry the complete ledger again
+        if not st.exists(f"ledger/erasures/{e['request_id']}.json"):
+            st.put_bytes(f"ledger/erasures/{e['request_id']}.json", json.dumps(e).encode(), "application/json")
     report["checks"]["erasures_reapplied"] = "ok"
     report["checks"]["audit_chain"] = "ok" if chain.get("valid") else "failed"
     report["checks"]["media_references"] = "ok" if rec.get("consistent") else "failed"
