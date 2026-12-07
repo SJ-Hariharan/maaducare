@@ -123,13 +123,15 @@ def open_case(body: CaseIn, user: User = Depends(get_current_user), db: Session 
 
 @router.get("/insurance/cases", response_model=list[CaseOut])
 def list_cases(status: CaseStatus | None = None, animal_id: uuid.UUID | None = None,
+               limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0),
                user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     q = sa.select(InsuranceCase).where(InsuranceCase.farm_id.in_(accessible_farm_ids_query(user, _case_scope(user))))
     if status:
         q = q.where(InsuranceCase.status == status)
     if animal_id:
         q = q.where(InsuranceCase.animal_id == animal_id)
-    return [_case_out(db, c) for c in db.execute(q.order_by(InsuranceCase.updated_at.desc())).scalars()]
+    return [_case_out(db, c) for c in db.execute(q.order_by(InsuranceCase.updated_at.desc())
+                                                 .limit(limit).offset(offset)).scalars()]
 
 
 def _actions_out(db: Session, case: InsuranceCase) -> list[ReviewActionOut]:
@@ -261,12 +263,14 @@ def review_action(case_id: uuid.UUID, body: ReviewActionIn, user: User = Depends
 
 @router.get("/evidence-flags", response_model=list[FlagOut])
 def list_flags(status: FlagStatus | None = FlagStatus.open, limit: int = Query(100, ge=1, le=500),
+               offset: int = Query(0, ge=0),
                user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     scope = "write" if user.role == Role.farmer else "insurance"
     q = sa.select(EvidenceFlag).where(EvidenceFlag.farm_id.in_(accessible_farm_ids_query(user, scope)))
     if status:
         q = q.where(EvidenceFlag.status == status)
-    return [flag_out(db, user, f) for f in db.execute(q.order_by(EvidenceFlag.created_at.desc()).limit(limit)).scalars()]
+    return [flag_out(db, user, f) for f in db.execute(q.order_by(EvidenceFlag.created_at.desc())
+                                                      .limit(limit).offset(offset)).scalars()]
 
 
 @router.patch("/evidence-flags/{flag_id}", response_model=FlagOut)

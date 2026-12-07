@@ -53,5 +53,5 @@ describe('offline banner', () => {
     expect(screen.queryByRole('status')).toBeNull()
     act(() => { connectivity.dispatchEvent(new Event('offline')) })
     expect(screen.getByRole('status')).toBeInTheDocument()
-  })
+  }, 20_000) // dynamic imports of the app modules exceeded the 5 s default on a loaded machine
 })

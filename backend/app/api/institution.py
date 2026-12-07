@@ -102,12 +102,13 @@ def institution_farms(user: User = Depends(require_roles(*INSTITUTIONAL)), db: S
 
 # ---------------- platform admin ----------------
 @router.get("/admin/jobs", response_model=list[JobOut])
-def failed_jobs(status: JobStatus | None = None, user: User = Depends(require_roles(Role.platform_admin)),
+def failed_jobs(status: JobStatus | None = None, limit: int = Query(100, ge=1, le=200),
+                offset: int = Query(0, ge=0), user: User = Depends(require_roles(Role.platform_admin)),
                 db: Session = Depends(get_db)):
     q = sa.select(ProcessingJob)
     q = q.where(ProcessingJob.status == status) if status else q.where(
         ProcessingJob.status.in_([JobStatus.failed, JobStatus.retryable, JobStatus.queued, JobStatus.running]))
-    return db.execute(q.order_by(ProcessingJob.created_at.desc()).limit(100)).scalars().all()
+    return db.execute(q.order_by(ProcessingJob.created_at.desc()).limit(limit).offset(offset)).scalars().all()
 
 
 @router.post("/admin/jobs/{job_id}/requeue", response_model=JobOut)
@@ -124,6 +125,7 @@ def requeue_job(job_id: uuid.UUID, user: User = Depends(require_roles(Role.platf
 
 @router.get("/admin/audit")
 def audit_log(farm_id: uuid.UUID | None = None, limit: int = Query(100, ge=1, le=500),
+              offset: int = Query(0, ge=0),
               user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     """Platform admin sees everything; co-op admins see events for farms they can access."""
     if user.role not in (Role.platform_admin, Role.coop_admin):
@@ -136,7 +138,7 @@ def audit_log(farm_id: uuid.UUID | None = None, limit: int = Query(100, ge=1, le
                     ~AuditEvent.action.startswith("media."))
     if farm_id:
         q = q.where(AuditEvent.farm_id == farm_id)
-    rows = db.execute(q.order_by(AuditEvent.seq.desc()).limit(limit)).scalars().all()
+    rows = db.execute(q.order_by(AuditEvent.seq.desc()).limit(limit).offset(offset)).scalars().all()
     names = {u.id: (u.full_name, u.role.value) for u in db.execute(
         sa.select(User).where(User.id.in_({r.actor_id for r in rows if r.actor_id}))).scalars()}
     return [{"seq": r.seq, "occurred_at": r.occurred_at.isoformat(), "actor": names.get(r.actor_id, (None, None))[0],

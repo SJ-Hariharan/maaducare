@@ -8,9 +8,14 @@
                                                # check schema revision, row counts, audit chain and every
                                                # media reference; writes last-restore-test.json
 
+    python -m app.cli restore-apply  <dir> --confirm-empty-target [--media from-backup|keep-existing]
+                                               # disaster recovery into the CONFIGURED (empty) database and
+                                               # storage, then re-apply the current erasure ledger and verify
+
 Media: with ``MC_STORAGE_BACKEND=local`` the storage directory is archived (``incoming/`` excluded). With
-S3, media durability comes from bucket versioning + replication/lifecycle at the provider; the backup
-records an object inventory (keys and sizes — UUIDs only) so a restore can be checked against it.
+S3, objects are archived too when ``MC_BACKUP_INCLUDE_MEDIA=true``; otherwise media durability comes from
+bucket versioning + replication at the provider. Every backup records an object inventory (keys and sizes —
+UUIDs only) so a restore can be checked against it.
 Passwords are passed to pg_dump/pg_restore through the environment, never on the command line.
 """
 from __future__ import annotations
@@ -55,6 +60,34 @@ def _pg_env(url: str) -> tuple[list[str], dict]:
     return args + ["-d", u.database or ""], env
 
 
+def _tool_major(tool: str) -> int | None:
+    try:
+        out = subprocess.run([tool, "--version"], capture_output=True, timeout=30).stdout.decode()
+        return int(out.split(")")[-1].strip().split(".")[0])
+    except (OSError, ValueError, IndexError, subprocess.TimeoutExpired):
+        return None
+
+
+def _server_major(url: str) -> int | None:
+    eng = sa.create_engine(url)
+    try:
+        with eng.connect() as c:
+            return int(c.execute(sa.text("SHOW server_version_num")).scalar()) // 10000
+    except Exception:
+        return None
+    finally:
+        eng.dispose()
+
+
+def _check_restore_compatible(manifest: dict, target_url: str) -> None:
+    """A dump made by pg_dump N may contain settings that an older server rejects (e.g. pg_dump 17 writes
+    ``SET transaction_timeout``, unknown to PostgreSQL 16). Refuse up front with a clear message."""
+    dumped_by, target = manifest.get("pg_dump_major"), _server_major(target_url)
+    if dumped_by and target and target < dumped_by:
+        raise BackupError(f"backup was written by pg_dump {dumped_by}; the target server is PostgreSQL {target}. "
+                          f"Restore into PostgreSQL >= {dumped_by} (keep the db image and the tools' major version aligned)")
+
+
 def _key() -> bytes:
     s = get_settings()
     if not s.backup_key:
@@ -94,6 +127,7 @@ def create_backup(dest_root: Path | None = None) -> Path:
     manifest: dict = {"format": FORMAT, "created_at": datetime.now(timezone.utc).isoformat(), "files": {},
                       "storage_backend": s.storage_backend}
     manifest["source_counts"] = _counts(s.database_url)  # before the dump: a lower bound for verification
+    manifest["pg_dump_major"], manifest["server_major"] = _tool_major("pg_dump"), _server_major(s.database_url)
     with tempfile.TemporaryDirectory(prefix="mc_bk_") as tmp:
         dump = Path(tmp) / "db.dump"
         args, env = _pg_env(s.database_url)
@@ -114,20 +148,56 @@ def create_backup(dest_root: Path | None = None) -> Path:
         inv.write_text(json.dumps(inventory))
         manifest["files"]["inventory.json.enc"] = encrypt_file(inv, out / "inventory.json.enc", key)
         manifest["media_objects"] = len(inventory)
-        if s.storage_backend == "local":
+        if s.storage_backend == "local" or s.backup_include_media:
             tar = Path(tmp) / "media.tar"
-            with tarfile.open(tar, "w") as tf:
-                for sub in ("objects", "derived", "ledger"):
-                    p = s.storage_root / sub
-                    if p.exists():
-                        tf.add(p, arcname=sub)
+            archive_media(st, [k for k, _ in inventory], tar, Path(tmp))
             manifest["files"]["media.tar.enc"] = encrypt_file(tar, out / "media.tar.enc", key)
         else:
-            manifest["media_note"] = "S3: media protected by bucket versioning/replication (deploy/s3/)"
+            manifest["media_note"] = "S3: media not copied (MC_BACKUP_INCLUDE_MEDIA=false); protected by bucket versioning/replication (deploy/s3/)"
     manifest["duration_s"] = round(time.time() - started, 1)
     (out / "manifest.json").write_text(json.dumps(manifest, indent=2))
     _marker("last-backup.json", {"dir": out.name, "finished_epoch": time.time(), "ok": True,
                                  "media_objects": manifest["media_objects"]})
+    return out
+
+
+def archive_media(storage, keys: list[str], tar_path: Path, scratch: Path) -> int:
+    """Write the given storage objects into an (unencrypted, temporary) tar whose member names are the keys.
+    Works for every storage backend; one object is materialised at a time."""
+    n = 0
+    with tarfile.open(tar_path, "w") as tf:
+        for k in keys:
+            if ".." in k.split("/") or k.startswith("/"):
+                raise BackupError("unsafe storage key")
+            tmpf = scratch / "obj.tmp"
+            storage.download_to(k, tmpf)
+            tf.add(tmpf, arcname=k, recursive=False)
+            tmpf.unlink()
+            n += 1
+    return n
+
+
+def upload_media(tar_path: Path, storage, scratch: Path, skip_existing_prefixes: tuple[str, ...] = ()) -> dict:
+    """Put every regular file of a media tar into storage under its member name. Keys under
+    ``skip_existing_prefixes`` that already exist are left untouched (the live erasure ledger must win)."""
+    out = {"uploaded": 0, "kept_existing": 0}
+    with tarfile.open(tar_path) as tf:
+        for m in tf:
+            if not m.isfile():
+                continue
+            name = m.name
+            if name.startswith("/") or ".." in name.split("/") or not name.startswith(("objects/", "derived/", "ledger/")):
+                raise BackupError("unsafe member in media archive")
+            if name.startswith(skip_existing_prefixes) and storage.exists(name):
+                out["kept_existing"] += 1
+                continue
+            f = tf.extractfile(m)
+            tmpf = scratch / "obj.tmp"
+            with open(tmpf, "wb") as w:
+                shutil.copyfileobj(f, w)
+            storage.put_file(name, tmpf, "application/json" if name.startswith("ledger/") else "application/octet-stream")
+            tmpf.unlink()
+            out["uploaded"] += 1
     return out
 
 
@@ -190,6 +260,7 @@ def restore_test(bdir: Path, target_db: str, target_storage: Path) -> dict:
     if n:
         raise BackupError("target database must be empty (no tables in schema public)")
     manifest = json.loads((bdir / "manifest.json").read_text())
+    _check_restore_compatible(manifest, target_db)
     report: dict = {"backup": bdir.name, "checks": {}}
     with tempfile.TemporaryDirectory(prefix="mc_rs_") as tmp:
         dump = Path(tmp) / "db.dump"
@@ -219,7 +290,8 @@ def restore_test(bdir: Path, target_db: str, target_storage: Path) -> dict:
     env.update({"MC_ENV": "development", "MC_DATABASE_URL": target_db, "MC_STORAGE_BACKEND": "local",
                 "MC_STORAGE_ROOT": str(target_storage), "MC_JOBS_INLINE": "true",
                 "MC_UPLOAD_STAGING_DIR": str(target_storage / ".staging")})
-    if s.storage_backend == "s3":  # verify references against the live bucket inventory instead
+    if s.storage_backend == "s3" and "media.tar.enc" not in manifest["files"]:
+        # media was not archived: verify references against the live bucket inventory instead
         env.update({"MC_STORAGE_BACKEND": "s3", "MC_S3_BUCKET": s.s3_bucket, "MC_S3_REGION": s.s3_region,
                     "MC_S3_ENDPOINT_URL": s.s3_endpoint_url, "MC_S3_PREFIX": s.s3_prefix})
     r = subprocess.run([sys.executable, "-m", "app.cli", "verify-restored"], env=env, capture_output=True,
@@ -236,4 +308,135 @@ def restore_test(bdir: Path, target_db: str, target_storage: Path) -> dict:
     report["duration_s"] = round(time.time() - started, 1)
     _marker("last-restore-test.json", {"backup": bdir.name, "ok": report["ok"], "finished_epoch": time.time(),
                                        "checks": report["checks"]})
+    return report
+
+
+def _db_is_empty(url: str) -> bool:
+    eng = sa.create_engine(url)
+    try:
+        return not sa.inspect(eng).get_table_names()
+    finally:
+        eng.dispose()
+
+
+def export_ledger(dest: Path) -> int:
+    """Copy the erasure ledger (user UUIDs, request ids, timestamps — no other personal data) to a directory the
+    operator then copies off-host. Run after every executed erasure, so a total loss of database AND bucket
+    still cannot resurrect an erased person (``restore-apply --ledger-dir``)."""
+    from app.services.privacy import read_ledger
+
+    dest.mkdir(parents=True, exist_ok=True)
+    n = 0
+    for e in read_ledger():
+        rid = str(e["request_id"])
+        if not rid.replace("-", "").isalnum():
+            continue
+        (dest / f"{rid}.json").write_text(json.dumps(e))
+        n += 1
+    return n
+
+
+def _ledger_from_dir(d: Path) -> dict:
+    out = {}
+    for f in sorted(d.glob("*.json")):
+        try:
+            e = json.loads(f.read_text())
+            out[str(e["request_id"])] = e
+        except (ValueError, KeyError):
+            raise BackupError(f"unreadable ledger file {f.name}")
+    return out
+
+
+def restore_apply(bdir: Path, media: str = "from-backup", ledger_dir: Path | None = None) -> dict:
+    """Disaster recovery: restore a backup into the CONFIGURED database and storage, which must be empty
+    (a newly provisioned database; an empty bucket/directory — the erasure ledger may already be there).
+    Then re-apply every erasure in the ledger (the live ledger plus the backup's), so a restore never brings
+    back people who were erased after the backup, and verify the audit chain and media references.
+
+    ``media="keep-existing"`` is for the case where the bucket survived and only the database is restored.
+    Run ``alembic upgrade head`` afterwards if the backup predates the deployed code."""
+    import uuid
+
+    from app.core import audit
+    from app.core.db import SessionLocal
+    from app.core.storage import get_storage
+    from app.services.privacy import erase_user, read_ledger
+    from app.models import PrivacyRequest
+    from app.models.privacy import PrivacyRequestStatus
+    from app.services.storage_ops import reconcile
+
+    if media not in ("from-backup", "keep-existing"):
+        raise BackupError("media must be from-backup or keep-existing")
+    s = get_settings()
+    key = _key()
+    started = time.time()
+    manifest = json.loads((bdir / "manifest.json").read_text())
+    if manifest.get("format") != FORMAT:
+        raise BackupError("unknown backup format")
+    if not _db_is_empty(s.database_url):
+        raise BackupError("the configured database is not empty — restore-apply only restores into a new, empty database")
+    _check_restore_compatible(manifest, s.database_url)
+    st = get_storage()
+    existing_media = next(iter(st.list_keys("objects/")), None) or next(iter(st.list_keys("derived/")), None)
+    if media == "from-backup":
+        if "media.tar.enc" not in manifest["files"]:
+            raise BackupError("this backup has no media archive; use --media keep-existing (bucket survived) "
+                              "or roll the bucket back to the backup time at the provider")
+        if existing_media:
+            raise BackupError("the configured storage already holds media — refusing to mix it with the backup")
+    elif not existing_media:
+        raise BackupError("--media keep-existing given, but the configured storage holds no media")
+    live_ledger = {e["request_id"]: e for e in read_ledger()}  # before anything from the backup is written
+    if ledger_dir is not None:
+        live_ledger.update(_ledger_from_dir(ledger_dir))
+    report: dict = {"backup": bdir.name, "media": media, "checks": {}}
+    with tempfile.TemporaryDirectory(prefix="mc_ra_") as tmp:
+        dump = Path(tmp) / "db.dump"
+        if decrypt_file(bdir / "db.dump.enc", dump, key) != manifest["files"]["db.dump.enc"]["plain_sha256"]:
+            raise BackupError("database dump hash mismatch")
+        args, env = _pg_env(s.database_url)
+        r = subprocess.run(["pg_restore", "--no-owner", "--no-privileges", "--exit-on-error", *args, str(dump)],
+                           env=env, capture_output=True, timeout=3600)
+        if r.returncode != 0:
+            raise BackupError(f"pg_restore failed: {r.stderr.decode(errors='replace')[-400:]}")
+        report["checks"]["pg_restore"] = "ok"
+        dump.unlink()
+        if media == "from-backup":
+            tar = Path(tmp) / "media.tar"
+            if decrypt_file(bdir / "media.tar.enc", tar, key) != manifest["files"]["media.tar.enc"]["plain_sha256"]:
+                raise BackupError("media archive hash mismatch")
+            report["media_upload"] = upload_media(tar, st, Path(tmp), skip_existing_prefixes=("ledger/",))
+            report["checks"]["media_upload"] = "ok"
+    ledger = {e["request_id"]: e for e in read_ledger()}
+    ledger.update(live_ledger)
+    reapplied = []
+    with SessionLocal() as db:
+        for e in sorted(ledger.values(), key=lambda e: e.get("executed_at", "")):
+            res = erase_user(db, uuid.UUID(e["user_id"]))
+            db.commit()
+            reapplied.append({"request_id": e["request_id"], "complete": bool(res.get("complete", True)),
+                              "media_purged": res.get("media_purged", 0)})
+            pr = db.get(PrivacyRequest, uuid.UUID(e["request_id"]))
+            if pr is not None and pr.status != PrivacyRequestStatus.completed and e.get("complete"):
+                # the backup predates the erasure: the request was open then, it is executed now
+                pr.status = PrivacyRequestStatus.completed
+                pr.completed_at = datetime.fromisoformat(e["executed_at"]) if e.get("executed_at") else datetime.now(timezone.utc)
+                db.commit()
+        audit.record(db, action="ops.restore_applied", entity_type="system", entity_id=None,
+                     details={"backup": bdir.name, "media": media, "erasures_reapplied": len(reapplied)})
+        db.commit()
+        chain = audit.verify_chain(db)
+        rec = reconcile(db)
+    report["erasures_reapplied"] = reapplied
+    for e in ledger.values():  # make the restored storage carry the complete ledger again
+        if not st.exists(f"ledger/erasures/{e['request_id']}.json"):
+            st.put_bytes(f"ledger/erasures/{e['request_id']}.json", json.dumps(e).encode(), "application/json")
+    report["checks"]["erasures_reapplied"] = "ok"
+    report["checks"]["audit_chain"] = "ok" if chain.get("valid") else "failed"
+    report["checks"]["media_references"] = "ok" if rec.get("consistent") else "failed"
+    report["storage"] = {k: (v if not isinstance(v, list) else len(v)) for k, v in rec.items()}
+    report["counts"] = _counts(s.database_url)
+    report["ok"] = all(v == "ok" for v in report["checks"].values())
+    report["duration_s"] = round(time.time() - started, 1)
+    _marker("last-restore-apply.json", {"backup": bdir.name, "ok": report["ok"], "finished_epoch": time.time()})
     return report

@@ -51,12 +51,14 @@ class RecordingSession(IdMixin, TimestampMixin, Base):
 
 class MediaAsset(IdMixin, TimestampMixin, Base):
     __tablename__ = "media_assets"
-    __table_args__ = (sa.Index("ix_media_assets_sha256", "sha256"),)
+    __table_args__ = (sa.Index("ix_media_assets_sha256", "sha256"),
+                      sa.UniqueConstraint("recording_id", "client_file_ref", name="uq_media_recording_client_file_ref"))
     farm_id: Mapped[uuid.UUID] = mapped_column(sa.ForeignKey("farms.id", ondelete="RESTRICT"), index=True)
     animal_id: Mapped[uuid.UUID | None] = mapped_column(sa.ForeignKey("animals.id", ondelete="RESTRICT"), index=True)
     recording_id: Mapped[uuid.UUID | None] = mapped_column(
         sa.ForeignKey("recording_sessions.id", ondelete="RESTRICT"), index=True
     )
+    client_file_ref: Mapped[str | None] = mapped_column(sa.String(64))
     uploaded_by_id: Mapped[uuid.UUID] = mapped_column(sa.ForeignKey("users.id"))
     kind: Mapped[MediaKind] = mapped_column(enum_col(MediaKind, "media_kind"))
     evidence_role: Mapped[str | None] = mapped_column(sa.String(32))  # muzzle_photo, ear_tag_photo, ...

@@ -9,7 +9,7 @@ import { Button, Card, Empty, ErrorNotice, RiskBadge, Spinner } from '../../comp
 import { useAuth } from '../../lib/auth'
 import { drafts, type Draft } from '../../lib/drafts'
 import { fmtDateTime } from '../../lib/format'
-import { submitDraft } from '../../lib/submitDraft'
+import { resumeNow, subscribeUploads } from '../../lib/uploadManager'
 import { useI18n } from '../../i18n'
 import { useAnimals } from './Animals'
 import { useFarms } from './Farms'
@@ -21,16 +21,24 @@ function PendingDrafts() {
   const [list, setList] = useState<Draft[]>([])
   const [busy, setBusy] = useState<string | null>(null)
   const [pct, setPct] = useState(0)
+  const [progressById, setProgressById] = useState<Record<string, number>>({})
   const [err, setErr] = useState<unknown>(null)
   const { user } = useAuth()
   const load = () => (user ? drafts.forUser(user.id) : Promise.resolve([])).then(setList).catch(() => setList([]))
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(() => { void load() }, [user?.id])
+  useEffect(() => {
+    void load()
+    return subscribeUploads((id, view) => {
+      if (view.progress) setProgressById((current) => ({ ...current, [id]: view.progress!.overallPct }))
+      if (!view.running && !view.progress) setProgressById((current) => { const next = { ...current }; delete next[id]; return next })
+      void load()
+    })
+  }, [user?.id])
   if (!list.length) return null
-  const resume = async (d: Draft) => {
+  const resume = async (d: Draft, bypassRetryAt = false) => {
     setBusy(d.id); setErr(null)
     try {
-      const rec = await submitDraft(d, (p) => setPct(p.overallPct))
+      const rec = await resumeNow(d.id, { bypassRetryAt, onProgress: (p) => setPct(p.overallPct) })
       qc.invalidateQueries({ queryKey: ['recordings'] })
       nav(`/recordings/${rec.id}`)
     } catch (e) { setErr(e) } finally { setBusy(null); void load() }
@@ -39,11 +47,11 @@ function PendingDrafts() {
     <Card className="border-turmeric-500/50 bg-turmeric-100/40">
       <h2 className="mb-2 flex items-center gap-2 font-bold"><CloudUpload className="size-5" />{t('home.pending_drafts')}</h2>
       {list.map((d) => (
-        <div key={d.id} className="flex items-center justify-between gap-2 border-t border-line py-2 first:border-0">
-          <div className="text-sm"><b>{d.animalLabel}</b> · {t(`record.purpose.${d.purpose}`)}<div className="text-xs text-muted">{fmtDateTime(d.updatedAt, lang)} · {d.files.length}</div></div>
+        <div key={d.id} aria-live="polite" className="flex items-center justify-between gap-2 border-t border-line py-2 first:border-0">
+          <div className="text-sm"><b>{d.animalLabel}</b> · {t(`record.purpose.${d.purpose}`)}<div className="text-xs text-muted">{fmtDateTime(d.updatedAt, lang)} · {d.files.length}</div>{progressById[d.id] !== undefined && <div role="status" aria-live="polite" className="text-xs">{t('home.uploading', { pct: progressById[d.id] })}</div>}{d.state && <div className="text-xs" role="status">{t(d.state === 'blocked' ? 'upload.blocked' : d.state === 'auth_required' ? 'upload.auth_required' : d.state === 'rejected' ? 'upload.file_rejected' : 'upload.paused')}</div>}{d.state === 'blocked' && d.error && <code className="block text-xs">{d.error}</code>}{d.state === 'paused' && d.retryAt && <div className="text-xs text-muted">{t('upload.next_retry', { time: fmtDateTime(new Date(d.retryAt).toISOString(), lang) })}</div>}{d.files.filter((f) => f.error).map((f, i) => { const reasonKey = `upload.reason.${f.error}`; return <div key={i} className="text-xs text-clay-700">{t(reasonKey) === reasonKey ? t('upload.file_rejected') : t(reasonKey)} <Button variant="ghost" onClick={() => { d.files = d.files.filter((x) => x !== f); d.state = undefined; d.error = undefined; void drafts.save(d).then(load) }}>{t('record.remove')}</Button></div> })}</div>
           <div className="flex gap-1">
-            <Button size="md" onClick={() => resume(d)} loading={busy === d.id}>{busy === d.id ? `${pct}%` : t('home.resume')}</Button>
-            <Button size="md" variant="ghost" onClick={() => window.confirm(t('home.discard_confirm')) && drafts.remove(d.id).then(load)} disabled={!!busy}>{t('home.discard')}</Button>
+            <Button onClick={() => resume(d, d.state === 'paused')} loading={busy === d.id} disabled={d.state === 'blocked' || d.state === 'auth_required'}>{busy === d.id ? `${pct}%` : d.state === 'paused' ? t('upload.retry_now') : t('home.resume')}</Button>
+            <Button variant="ghost" onClick={() => window.confirm(t('home.discard_confirm')) && drafts.remove(d.id).then(load)} disabled={!!busy}>{t('home.discard')}</Button>
           </div>
         </div>
       ))}

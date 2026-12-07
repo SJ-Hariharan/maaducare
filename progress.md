@@ -198,3 +198,31 @@ positive; prod compose + Caddyfile validate; Playwright 8 passed on a throwaway 
 ### Release level
 **Demo-ready.** Not pilot-ready (PILOT_VALIDATION A–F open) and not production-ready (operator, legal, provider,
 clinical and language decisions open; production topology not rehearsed on real infrastructure). Nothing committed.
+
+## 2026-12-07 — Engineering-completion pass (lead: Claude; implementation partner: Codex)
+Branch `engineering-completion` (from `main` @ fcc37b8). Plan, ownership, acceptance criteria and status log:
+docs/ENGINEERING_TASK_BOARD.md.
+
+- **Codex:**
+  - A: farmer upload recovery, preflight checks, HEIC.
+  - B: processing integrity, idempotent media slots, farmer retry.
+  - D: authorisation matrix and staff workflows.
+  - Each package ran in its own worktree, was reviewed by the lead and sent back for fixes before merge.
+- **Lead:**
+  - Ops CLI: staff and organisation provisioning, password reset, `restore-apply`, ledger export.
+  - Backup: S3 media in backups; pg_dump version guard. Database: PostgreSQL 17.
+  - Production compose fixes, Prometheus with alerts, and an executable production-topology rehearsal.
+  - Dependency majors.
+  - Session-expiry return path.
+  - Integration, plus fixes for defects found by the integrated e2e run.
+  - CI on GitHub, docs.
+- **Results:**
+  - Backend 141 passed on SQLite and on PostgreSQL 17.
+  - vitest 34 passed; tsc clean; build OK.
+  - Playwright 9/9 for all roles.
+  - Migration round trip with retained data.
+  - Rehearsal passed (44 checks).
+  - CI green.
+  - Details: docs/TEST_PLAN.md.
+- **Classification:** engineering-complete; not pilot-ready; not production-ready (docs/PRODUCTION_READINESS.md).
+  Physical-phone testing is not done; the procedure is in docs/FIELD_TEST_PROCEDURE.md.

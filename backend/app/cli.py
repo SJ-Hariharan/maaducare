@@ -15,6 +15,16 @@ verify-restored     (internal, used by restore-test) audit chain + reconcile on 
 reapply-erasures    Re-run every erasure recorded in the erasure ledger (after restoring a backup).
 revoke-sessions ID [--deactivate]  Sign a user out everywhere (incident response); optionally deactivate.
 generate-backup-key Print a new random base64 backup key (store it in the secret manager, not with backups).
+ledger-export DIR    Copy the erasure ledger to DIR (then off-host) after every executed erasure.
+restore-apply DIR --confirm-empty-target [--media from-backup|keep-existing] [--ledger-dir DIR]
+                    Disaster recovery into the configured EMPTY database/storage + erasure re-application.
+
+Accounts (operator; every command is audited; the operating organisation verifies identity first):
+create-organisation --name NAME --kind cooperative|insurer|veterinary|ngo   Print the new organisation id.
+list-organisations  Print organisations (id, kind, name) as JSON.
+create-staff --role vet|insurer|coop_admin|platform_admin --phone P --name N [--org-id ID]
+                    Create a staff account; prints a one-time random password (deliver it out of band).
+reset-password PHONE  Operator-assisted recovery: set a one-time random password and end all sessions.
 """
 from __future__ import annotations
 
@@ -217,6 +227,34 @@ def restore_test_cmd() -> None:
     sys.exit(0 if r["ok"] else 2)
 
 
+def restore_apply_cmd() -> None:
+    import argparse
+    from pathlib import Path
+
+    from app.ops.backup import restore_apply
+
+    ap = argparse.ArgumentParser(prog="restore-apply")
+    ap.add_argument("backup_dir")
+    ap.add_argument("--confirm-empty-target", action="store_true", required=True,
+                    help="acknowledge that the configured database and storage are the NEW, empty restore target")
+    ap.add_argument("--media", choices=["from-backup", "keep-existing"], default="from-backup")
+    ap.add_argument("--ledger-dir", default=None, help="off-host copy made by ledger-export (merged with the live ledger)")
+    a = ap.parse_args(sys.argv[2:])
+    r = restore_apply(Path(a.backup_dir), media=a.media, ledger_dir=Path(a.ledger_dir) if a.ledger_dir else None)
+    _json(r)
+    sys.exit(0 if r["ok"] else 2)
+
+
+def ledger_export() -> None:
+    from pathlib import Path
+
+    from app.ops.backup import export_ledger
+
+    if len(sys.argv) < 3:
+        sys.exit("usage: ledger-export <dir>")
+    print(f"exported {export_ledger(Path(sys.argv[2]))} erasure ledger entries")
+
+
 def reapply_erasures() -> None:
     import uuid
 
@@ -251,6 +289,114 @@ def revoke_sessions() -> None:
     print("sessions revoked" + (" and account deactivated" if deactivate else ""))
 
 
+def _parse(prog: str, spec: list[tuple]) -> "argparse.Namespace":
+    import argparse
+
+    ap = argparse.ArgumentParser(prog=prog)
+    for args, kw in spec:
+        ap.add_argument(*args, **kw)
+    return ap.parse_args(sys.argv[2:])
+
+
+def _one_time_password() -> str:
+    import secrets
+
+    return secrets.token_urlsafe(12)  # 16 characters, ~96 bits
+
+
+def _norm_phone(raw: str) -> str:
+    from app.schemas.common import PHONE_RE  # same rule as self-registration
+
+    v = raw.replace(" ", "").replace("-", "")
+    if not PHONE_RE.match(v):
+        sys.exit("invalid phone number")
+    return v
+
+
+def create_organisation() -> None:
+    a = _parse("create-organisation", [(("--name",), {"required": True}),
+                                       (("--kind",), {"required": True, "choices": [k.value for k in OrgKind]})])
+    name = a.name.strip()
+    if not 2 <= len(name) <= 200:
+        sys.exit("name must be 2-200 characters")
+    with SessionLocal() as db:
+        if db.execute(sa.select(Organisation).where(Organisation.name == name)).scalar():
+            sys.exit("an organisation with this name already exists")
+        org = Organisation(name=name, kind=OrgKind(a.kind))
+        db.add(org)
+        db.flush()
+        audit.record(db, action="organisation.created", entity_type="organisation", entity_id=org.id,
+                     details={"kind": a.kind, "via": "cli"})
+        db.commit()
+        _json({"id": str(org.id), "name": org.name, "kind": a.kind})
+
+
+def list_organisations() -> None:
+    with SessionLocal() as db:
+        _json([{"id": str(o.id), "kind": o.kind.value, "name": o.name}
+               for o in db.execute(sa.select(Organisation).order_by(Organisation.name)).scalars()])
+
+
+STAFF_ORG_KIND = {Role.vet: (OrgKind.veterinary, OrgKind.ngo, OrgKind.cooperative), Role.insurer: (OrgKind.insurer,),
+                  Role.coop_admin: (OrgKind.cooperative,), Role.platform_admin: ()}
+
+
+def create_staff() -> None:
+    import uuid
+
+    a = _parse("create-staff", [(("--role",), {"required": True, "choices": [r.value for r in STAFF_ORG_KIND]}),
+                                (("--phone",), {"required": True}), (("--name",), {"required": True}),
+                                (("--org-id",), {"default": None})])
+    role = Role(a.role)
+    phone = _norm_phone(a.phone)
+    name = a.name.strip()
+    if not 2 <= len(name) <= 120:
+        sys.exit("name must be 2-120 characters")
+    with SessionLocal() as db:
+        org = None
+        if role == Role.platform_admin:
+            if a.org_id:
+                sys.exit("platform_admin accounts do not belong to an organisation")
+        else:
+            if not a.org_id:
+                sys.exit(f"--org-id is required for {role.value} (see list-organisations)")
+            org = db.get(Organisation, uuid.UUID(a.org_id))
+            if org is None:
+                sys.exit("no such organisation")
+            if org.kind not in STAFF_ORG_KIND[role]:
+                sys.exit(f"a {role.value} cannot belong to a {org.kind.value} organisation")
+        if db.execute(sa.select(User.id).where(User.phone == phone)).first():
+            sys.exit("this phone number already has an account")
+        pw = _one_time_password()
+        u = User(phone=phone, full_name=name, role=role, password_hash=hash_password(pw),
+                 organisation_id=org.id if org else None, preferred_language="en")
+        db.add(u)
+        db.flush()
+        audit.record(db, action="user.staff_created", entity_type="user", entity_id=u.id,
+                     details={"role": role.value, "organisation_id": str(org.id) if org else None, "via": "cli"})
+        db.commit()
+        _json({"id": str(u.id), "role": role.value, "organisation": org.name if org else None,
+               "one_time_password": pw, "note": "deliver out of band; ask the person to change it at first sign-in"})
+
+
+def reset_password() -> None:
+    if len(sys.argv) < 3:
+        sys.exit("usage: reset-password <phone>")
+    phone = _norm_phone(sys.argv[2])
+    with SessionLocal() as db:
+        u = db.execute(sa.select(User).where(User.phone == phone)).scalar()
+        if u is None or not u.is_active:
+            sys.exit("no active account with this phone number")
+        pw = _one_time_password()
+        u.password_hash = hash_password(pw)
+        u.token_version += 1
+        audit.record(db, action="user.password_reset_by_operator", entity_type="user", entity_id=u.id,
+                     details={"via": "cli"})
+        db.commit()
+    _json({"one_time_password": pw, "sessions_revoked": True,
+           "note": "verify identity first (docs/OPERATIONS.md); deliver out of band; the person must change it"})
+
+
 def generate_backup_key() -> None:
     from app.ops.crypto import new_key
 
@@ -260,8 +406,9 @@ def generate_backup_key() -> None:
 COMMANDS = {"seed-demo": seed_demo, "heat-sweep": heat_sweep, "sweep": sweep, "check-config": check_config,
             "ops-check": ops_check, "storage-reconcile": storage_reconcile, "audit-anchor": audit_anchor,
             "verify-restored": verify_restored, "backup-create": backup_create, "backup-verify": backup_verify,
-            "backup-prune": backup_prune, "restore-test": restore_test_cmd, "reapply-erasures": reapply_erasures, "revoke-sessions": revoke_sessions,
-            "generate-backup-key": generate_backup_key}
+            "backup-prune": backup_prune, "restore-test": restore_test_cmd, "restore-apply": restore_apply_cmd, "ledger-export": ledger_export, "reapply-erasures": reapply_erasures, "revoke-sessions": revoke_sessions,
+            "generate-backup-key": generate_backup_key, "create-organisation": create_organisation,
+            "list-organisations": list_organisations, "create-staff": create_staff, "reset-password": reset_password}
 
 if __name__ == "__main__":
     cmd = sys.argv[1] if len(sys.argv) > 1 else ""

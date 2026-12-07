@@ -1,8 +1,10 @@
 # Production topology (provider-neutral, one VM). Nothing here is deployed automatically.
 #   docker compose -f deploy/compose.prod.yml --env-file deploy/prod.env up -d
-# Read docs/DEPLOYMENT.md first. Secrets are FILES in ${MC_SECRETS_DIR} (outside the repository, mode 0400,
-# owned by root) that Compose mounts at /run/secrets/*; they never appear in environment variables,
-# images, build arguments or `docker inspect` output.
+# Read docs/DEPLOYMENT.md first. Secrets are FILES in ${MC_SECRETS_DIR} (outside the repository) that Compose
+# bind-mounts at /run/secrets/* WITH THEIR HOST OWNERSHIP AND MODE (uid/gid/mode overrides are Swarm-only), so
+# they must be readable by the consuming container user: root:10001 mode 0440 (api/worker/sandbox-less
+# services run as 10001, redis as 999:10001, prometheus as 65534:10001); pg_password root 0400 (read by the
+# postgres entrypoint as root). They never appear in environment variables, images, build args or `docker inspect`.
 #
 # Networks:  edge (Caddy ⇄ web) · app (web ⇄ api) · data (internal: api/worker ⇄ db/redis, no egress)
 #            egress (api/worker → object storage + weather API). media-sandbox has NO network at all.
@@ -35,6 +37,12 @@ x-app-env: &app-env
   MC_S3_ACCESS_KEY_ID: ${MC_S3_ACCESS_KEY_ID:-}
   MC_WEATHER_PROVIDER: ${MC_WEATHER_PROVIDER:-disabled}
   MC_ML_ENABLED: "false"
+  # Organisational inputs (decided with counsel) — startup refuses without them; never defaulted.
+  MC_DATA_FIDUCIARY_NAME: ${MC_DATA_FIDUCIARY_NAME:?set MC_DATA_FIDUCIARY_NAME (operating organisation)}
+  MC_GRIEVANCE_CONTACT_NAME: ${MC_GRIEVANCE_CONTACT_NAME:-}
+  MC_GRIEVANCE_CONTACT_PHONE: ${MC_GRIEVANCE_CONTACT_PHONE:-}
+  MC_GRIEVANCE_CONTACT_EMAIL: ${MC_GRIEVANCE_CONTACT_EMAIL:-}
+  MC_PRIVACY_NOTICE_REVIEWED: ${MC_PRIVACY_NOTICE_REVIEWED:-false}
   MC_SECRET_KEY_FILE: /run/secrets/mc_secret_key
   MC_DATABASE_URL_FILE: /run/secrets/mc_database_url
   MC_REDIS_URL_FILE: /run/secrets/mc_redis_url
@@ -84,6 +92,9 @@ services:
               "--no-access-log", "--no-proxy-headers", "--timeout-graceful-shutdown", "20"]
     environment: *app-env
     secrets: *app-secrets
+    # Read-only views so /api/internal/metrics can report the sandbox heartbeat and the backup/restore markers
+    # (without them those metrics always read -1 = "never").
+    volumes: ["spool:/spool:ro", "${MC_BACKUP_HOST_DIR:?set MC_BACKUP_HOST_DIR}:/backups:ro"]
     tmpfs: ["/tmp:size=64m", "/data/staging:size=1g,mode=0700,uid=10001,gid=10001"]
     networks: [app, data, egress]
     mem_limit: 1536m
@@ -134,7 +145,7 @@ services:
 
   db:
     <<: *hardening
-    image: postgres:16-alpine@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d
+    image: postgres:17-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
     cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]   # entrypoint drops to the postgres user
     environment:
       POSTGRES_USER: maaducare
@@ -154,6 +165,9 @@ services:
   redis:
     <<: *hardening
     image: redis:7.4-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+    # Start as the image's redis user (owner of /data) in the secrets group: the entrypoint's privilege drop
+    # (setpriv) cannot work with cap_drop ALL, and the ACL file is read as this user.
+    user: "999:10001"
     command: ["redis-server", "--aclfile", "/run/secrets/redis_acl", "--appendonly", "yes",
               "--protected-mode", "yes", "--maxmemory", "256mb", "--maxmemory-policy", "noeviction"]
     volumes: ["redisdata:/data"]
@@ -182,6 +196,18 @@ services:
     networks: [data, egress]
     restart: "no"
 
+  prometheus:   # docker compose ... --profile monitoring up -d ; alert routing (Alertmanager/pager) is an operator choice
+    <<: *hardening
+    image: prom/prometheus:v3.5.0@sha256:63805ebb8d2b3920190daf1cb14a60871b16fd38bed42b857a3182bc621f4996
+    profiles: [monitoring]
+    user: "65534:10001"   # nobody, in the secrets group (reads mc_metrics_token)
+    command: ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.path=/prometheus",
+              "--storage.tsdb.retention.time=30d", "--web.listen-address=127.0.0.1:9090"]
+    volumes: ["./monitoring:/etc/prometheus:ro", "prometheus:/prometheus"]
+    secrets: [mc_metrics_token]
+    networks: [app]
+    depends_on: {api: {condition: service_healthy}}
+
 networks:
   edge: {ipam: {config: [{subnet: 172.30.0.0/24}]}}
   app: {ipam: {config: [{subnet: 172.30.1.0/24}]}}
@@ -194,6 +220,7 @@ volumes:
   spool: {}
   caddy_data: {}
   caddy_config: {}
+  prometheus: {}
 
 secrets:
   mc_secret_key: {file: "${MC_SECRETS_DIR:?set MC_SECRETS_DIR}/mc_secret_key"}

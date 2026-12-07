@@ -5,7 +5,9 @@
 |---|---|---|
 | PostgreSQL | `pg_dump -Fc --no-owner --no-privileges` (consistent snapshot while running) | AES-256-GCM, 1 MiB chunks, authenticated final-chunk marker (`app/ops/crypto.py`) |
 | Media, `MC_STORAGE_BACKEND=local` | tar of `objects/`, `derived/`, `ledger/` (partial uploads excluded) | same |
-| Media, `MC_STORAGE_BACKEND=s3` | Not copied by the tool: bucket **versioning + optional replication** at the provider (`deploy/s3/`). The backup stores an encrypted object inventory (keys + sizes, UUIDs only) to check restores against | provider SSE + encrypted inventory |
+| Media, `MC_STORAGE_BACKEND=s3`, `MC_BACKUP_INCLUDE_MEDIA=true` | every object under `objects/`, `derived/`, `ledger/` downloaded one at a time into the archive (needs backup disk ≈ media size) | same |
+| Media, `MC_STORAGE_BACKEND=s3`, default | Not copied: bucket **versioning + optional replication** at the provider (`deploy/s3/`). The backup stores an encrypted object inventory (keys + sizes, UUIDs only) to check restores against | provider SSE + encrypted inventory |
+| Erasure ledger (off-host) | `python -m app.cli ledger-export DIR` after every executed erasure, then copy DIR off-host. Request ids, user UUIDs and times only | operator's off-host store |
 | Manifest | `manifest.json`: format, time, source row counts, Alembic revision, per-file plaintext/ciphertext SHA-256 | plain (counts and hashes only) |
 
 Key: `MC_BACKUP_KEY` / `MC_BACKUP_KEY_FILE` (32 random bytes, base64; `python -m app.cli generate-backup-key`).
@@ -35,7 +37,24 @@ isolated child process checks: Alembic revision equals the source, no table has 
 the **audit hash chain verifies**, and **every stored media row has its object** (orphans and missing
 originals reported). It writes `last-restore-test.json`, which the metrics expose.
 
-## Restoring production (after an incident)
+## Restoring production (after an incident) — `restore-apply`
+`restore-apply` is the executable form of the procedure below. It restores into the **configured** database
+and storage, which must be **new and empty** (it refuses otherwise), so it is run with the secrets/settings of the
+replacement database and bucket:
+```bash
+python -m app.cli restore-apply /backups/20261207T101500Z --confirm-empty-target --ledger-dir /offhost/ledger
+```
+1. Reads the live erasure ledger of the target storage and merges the off-host copy (`--ledger-dir`).
+2. Decrypts and hash-checks the dump, `pg_restore`s it; uploads the media archive (`--media from-backup`,
+   default) without overwriting ledger entries — or `--media keep-existing` when the bucket survived.
+3. Re-applies every ledger erasure (people erased after the backup stay erased; their open requests are closed),
+   writes the merged ledger back, records `ops.restore_applied` in the audit log, verifies the audit chain and
+   every media reference, and prints a JSON report (exit 2 if any check fails).
+4. Then: `alembic upgrade head` (the `migrate` service) if the backup predates the deployed code, point the stack
+   at the restored database/bucket, start services, compare the audit head with the last external anchor.
+Exercised end to end by `deploy/rehearsal/run.sh` (step 12–13). The manual procedure follows for reference.
+
+### Manual procedure
 1. Stop `api`, `worker`, `media-sandbox` (keep `db` up). Take a fresh backup of the current state for forensics.
 2. Restore into a **new** empty database and check it with `restore-test` first.
 3. Point `mc_database_url` at the restored database (or rename databases), restore media (local) or roll the

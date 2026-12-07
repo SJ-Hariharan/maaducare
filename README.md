@@ -5,8 +5,9 @@ Indian smallholder dairy farmers (2–5 cattle/buffalo), with a separate review 
 veterinary, co-operative and insurance staff.
 
 Built by a four-member B.Tech AI & DS team (Pillar 2: Precision Livestock, Dairy Technology and Herd
-Profitability). **Status (2026-11-27): demo-ready; not pilot-ready; not production-ready.** Production-grade
-engineering controls now exist and are tested (see [docs/PRODUCTION_READINESS.md](docs/PRODUCTION_READINESS.md)),
+Profitability). **Status (2026-12-07): engineering-complete for the scoped workflows; not pilot-ready; not production-ready.**
+All engineering gates passed, including a disposable production-topology rehearsal and CI on GitHub. No physical-phone,
+field, veterinary, Tamil or legal validation has been done yet. Production-grade engineering controls exist and are tested (see [docs/PRODUCTION_READINESS.md](docs/PRODUCTION_READINESS.md)),
 but a supervised pilot still needs the people- and account-dependent validation in
 [docs/PILOT_VALIDATION.md](docs/PILOT_VALIDATION.md) (devices, field networks, vet and Tamil review, privacy/legal
 decisions). See [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMITATIONS.md).
@@ -100,7 +101,7 @@ PostgreSQL variant: `MC_TEST_DATABASE_URL=postgresql+psycopg://…/maaducare_tes
 [API](docs/API.md) · [AI evaluation](docs/AI_EVALUATION.md) · [Security & privacy](docs/SECURITY_AND_PRIVACY.md) ·
 [Known limitations](docs/KNOWN_LIMITATIONS.md) · [Test plan](docs/TEST_PLAN.md) · [Deployment](docs/DEPLOYMENT.md) ·
 [Demo guide](docs/DEMO_GUIDE.md) · [Operator handoff](docs/OPERATOR_HANDOFF.md) ·
-[Pilot validation checklist](docs/PILOT_VALIDATION.md) · [Team responsibilities](docs/TEAM_RESPONSIBILITIES.md) · [Progress log](progress.md)
+[Pilot validation checklist](docs/PILOT_VALIDATION.md) · [Field test procedure](docs/FIELD_TEST_PROCEDURE.md) · [Staff workflows](docs/STAFF_WORKFLOWS.md) · [Engineering task board](docs/ENGINEERING_TASK_BOARD.md) · [Team responsibilities](docs/TEAM_RESPONSIBILITIES.md) · [Progress log](progress.md)
 
 ## Data and licences
 

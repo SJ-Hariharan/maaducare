@@ -9,10 +9,12 @@ import { CameraRecorder, liveCameraSupported } from '../../components/CameraReco
 import { ObservationForm } from '../../components/ObservationForm'
 import { Button, Card, Empty, ErrorNotice, Notice, PageHeader, Select, Spinner } from '../../components/ui'
 import { fmtBytes } from '../../lib/format'
-import { newDraftId, type Draft, type DraftFile } from '../../lib/drafts'
-import { submitDraft, type SubmitProgress } from '../../lib/submitDraft'
+import { drafts, newDraftId, type Draft, type DraftFile } from '../../lib/drafts'
+import { type SubmitProgress } from '../../lib/submitDraft'
+import { resumeNow, subscribeUploads } from '../../lib/uploadManager'
 import { useI18n } from '../../i18n'
 import { useAuth } from '../../lib/auth'
+import { isDuplicate, prepareMedia } from '../../lib/mediaPrecheck'
 import { AnimalRow, useAnimals } from './Animals'
 
 const PURPOSES: { id: RecordingPurpose; icon: typeof Camera; media: ('video' | 'image')[] }[] = [
@@ -44,6 +46,7 @@ function FilePreview({ f, onRemove, onRole }: { f: DraftFile; onRemove: () => vo
   useEffect(() => () => URL.revokeObjectURL(url), [url])
   return (
     <Card className="p-2">
+      {f.error && (() => { const key = `upload.reason.${f.error}`; return <Notice tone="warn">{t(key) === key ? t('upload.file_rejected') : t(key)}</Notice> })()}
       {f.kind === 'video'
         ? <video src={url} controls playsInline className="aspect-video w-full rounded-xl bg-ink" />
         : <img src={url} alt="" className="max-h-64 w-full rounded-xl object-contain bg-paper" />}
@@ -86,18 +89,34 @@ export function RecordPage() {
   const nativeVideo = useRef<HTMLInputElement>(null)
   const nativePhoto = useRef<HTMLInputElement>(null)
   const gallery = useRef<HTMLInputElement>(null)
+  const errorRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => subscribeUploads((id, view) => {
+    if (draftRef.current?.id === id && view.progress) setProgress(view.progress)
+  }), [])
+  useEffect(() => { if (submitErr) errorRef.current?.focus() }, [submitErr])
 
   const set = (k: string, v: string) => setParams((p) => { p.set(k, v); return p })
 
   const addBlob = async (blob: Blob, source: 'camera' | 'gallery', name?: string) => {
-    const kind: 'video' | 'image' = blob.type.startsWith('image/') ? 'image' : 'video'
+    const file = blob instanceof File ? blob : new File([blob], name ?? `capture-${Date.now()}.${blob.type.includes('mp4') ? 'mp4' : blob.type.includes('jpeg') ? 'jpg' : 'webm'}`, { type: blob.type, lastModified: Date.now() })
+    const prepared = await prepareMedia(file)
+    if (prepared.error) return setCamError(t(prepared.error))
+    if (await isDuplicate(file, files)) return setCamError(t('upload.duplicate'))
+    blob = prepared.blob
+    name = prepared.name
+    const kind = prepared.kind
     if (kind === 'video' && source === 'gallery') {
       const d = await videoDuration(blob)
       if (d && d > MAX_GALLERY_SECONDS) return setCamError(t('record.gallery_too_long', { s: Math.round(d) }))
     }
     setCamError(null)
     setFiles((fs) => [...fs, {
-      blob, kind, capture_source: source, captured_at: new Date().toISOString(),
+      blob, kind, capture_source: source, captured_at: new Date(file.lastModified).toISOString(),
+      clientFileRef: crypto.randomUUID?.() ?? `${Date.now()}-${Math.random()}`,
+      lastModified: file.lastModified,
+      sourceName: file.name,
+      sourceSize: file.size,
       name: name ?? `${kind}-${Date.now()}`,
       evidence_role: kind === 'image' ? (purpose === 'identity' ? 'muzzle_photo' : purpose === 'insurance' ? 'ear_tag_photo' : 'incident_photo') : 'video',
     }])
@@ -119,7 +138,9 @@ export function RecordPage() {
     }
     draftRef.current = d
     try {
-      const rec = await submitDraft(d, setProgress)
+      d.files = files
+      await drafts.save(d)
+      const rec = await resumeNow(d.id, { onProgress: setProgress })
       qc.invalidateQueries({ queryKey: ['recordings'] })
       nav(`/recordings/${rec.id}`, { replace: true })
     } catch (e) {
@@ -196,8 +217,8 @@ export function RecordPage() {
             <Button type="button" variant="secondary" icon={Upload} onClick={() => gallery.current?.click()} className={clsx(!(wantsVideo && wantsPhoto) && 'col-span-1')}>{t('record.from_gallery')}</Button>
           </div>
           <input ref={nativeVideo} type="file" accept="video/*" capture="environment" hidden onChange={onPick('camera')} />
-          <input ref={nativePhoto} type="file" accept="image/jpeg,image/png,image/webp" capture="environment" hidden onChange={onPick('camera')} />
-          <input ref={gallery} type="file" accept={[wantsVideo && 'video/*', wantsPhoto && 'image/jpeg,image/png,image/webp'].filter(Boolean).join(',')} multiple hidden onChange={onPick('gallery')} />
+          <input ref={nativePhoto} type="file" accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif" capture="environment" hidden onChange={onPick('camera')} />
+          <input ref={gallery} type="file" accept={[wantsVideo && 'video/*,.3gp,.3gpp,.mov', wantsPhoto && 'image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif'].filter(Boolean).join(',')} multiple hidden onChange={onPick('gallery')} />
           {camError && <Notice tone="warn">{camError}</Notice>}
         </div>
       )}
@@ -250,8 +271,8 @@ export function RecordPage() {
         </Card>
       )}
       {submitErr != null && (
-        <div className="space-y-2">
-          {(submitErr as { code?: string }).code === 'no_files' ? <Notice tone="warn">{t('record.no_files')}</Notice> : <ErrorNotice error={submitErr} />}
+        <div ref={errorRef} tabIndex={-1} aria-live="assertive" className="space-y-2">
+          {(submitErr as { code?: string }).code === 'no_files' ? <Notice tone="warn">{t('record.no_files')}</Notice> : (submitErr as Error).message === 'draft_storage_full' ? <Notice tone="danger">{t('upload.storage_full')}</Notice> : (submitErr as Error).message === 'upload.file_rejected' ? <Notice tone="warn">{t('upload.file_rejected')}</Notice> : <ErrorNotice error={submitErr} />}
           {draftRef.current && ((submitErr as ApiError).status === 0 || (submitErr as ApiError).status >= 500) && <Notice>{t('record.saved_draft')}</Notice>}
         </div>
       )}

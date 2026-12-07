@@ -33,7 +33,7 @@ Session 2 re-run (2026-11-25, verification session, no code changes): backend **
 (dedicated `maaducare_test` database); frontend vitest **8 passed**; `tsc -b` clean; `npm run build` succeeded; Playwright
 **2 passed** against a disposable `maaducare_e2e` database, Redis db 1 and a temporary storage root (not the dev database).
 Docker Compose (2026-11-26 retry): images built, all five services up; `/api/health` 200 through nginx on :8080; Playwright
-**2 passed** with `E2E_BASE_URL=http://localhost:8080` (the recording was processed by the containerized RQ worker on PostgreSQL 16).
+**2 passed** with `E2E_BASE_URL=http://localhost:8080` (the recording was processed by the containerized RQ worker on PostgreSQL 16; the project moved to PostgreSQL 17 on 2026-12-07).
 
 Session 3 (2026-11-26, review fixes): backend **65 passed** on SQLite and **65 passed** on PostgreSQL 14 (`maaducare_test`);
 frontend vitest **12 passed**; `tsc -b` clean; `npm run build` succeeded; Playwright **3 passed** against the local
@@ -86,3 +86,28 @@ Session 4 (2026-11-27, production-hardening pass). All commands run on the devel
 Real field recordings on low-end Android phones, iOS Safari camera capture, 2G/3G network conditions on a device,
 accessibility audit with screen readers, load testing, the production topology on a real bucket/domain, a
 production-sized restore, a penetration test, the CI workflow on GitHub.
+
+## Engineering-completion pass (2026-12-07, branch `engineering-completion`)
+| Gate | Command / setup | Result |
+|---|---|---|
+| Backend, SQLite | `cd backend && .venv/bin/python -m pytest` | **141 passed** |
+| Backend, PostgreSQL 17 | throwaway `postgres:17-alpine` container (tmpfs), `MC_TEST_DATABASE_URL=…/maaducare_test` | **141 passed** |
+| Frontend | `npx vitest run`, `npx tsc -b`, `npm run build` | **34 passed**; clean; built |
+| Playwright, all roles | API + worker + `npm run dev` on the disposable `maaducare_e2e` DB (PG14 :5433, `seed-demo`), Redis db 1, scratch storage, `MC_REGISTER_LIMIT_PER_IP_HOUR=500` (every spec registers farmers from 127.0.0.1); `npx playwright test` (2 workers) | **9 passed** |
+| Migrations with retained data | PG17 DB seeded by the pre-round code (`git archive 87b9e8a`), 4 recordings processed; new code `alembic upgrade head`, `downgrade -1`, `upgrade head`; row counts of all 29 tables compared; `alembic check` | identical counts each step; no drift |
+| Production-topology rehearsal | `deploy/rehearsal/run.sh` (throwaway Compose project, SeaweedFS S3 + SSE, Caddy TLS, Prometheus) | **passed**, 44 checks, steps 0–13 |
+| CI | draft PR #1, run 47804505871 | backend, frontend, images, repo-scan: **success** |
+| Physical phones / weak networks | docs/FIELD_TEST_PROCEDURE.md | **not run** (no devices); emulation is not counted |
+
+New suites this pass: `test_processing_integrity.py` (16, incl. ffmpeg adversarial matrix), `test_role_workflows.py`
+(9: 165-row read matrix, route manifest, revocation, neutral flags, pagination, flag-count scope),
+`test_ops_restore.py` (8), upload-manager / precheck / single-flight / session-expiry / result-page vitest cases,
+`e2e/staff-roles.spec.ts`.
+
+Defects found by the integrated runs and fixed (each with a regression test that fails on the old code):
+- Result page hooks-order crash (blank page after processing).
+- Registration redirected to `/` under react-router 7 instead of farm setup.
+- Concurrent duplicate registration returned 500 instead of 409.
+- Open evidence-flag counts were visible to roles without insurance scope.
+- The pg_dump 17 / PostgreSQL 16 restore incompatibility.
+- Several production-compose defects (missing privacy env passthrough, redis `setpriv` under `cap_drop`, metrics mounts, duplicated security headers).

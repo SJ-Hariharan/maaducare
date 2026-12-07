@@ -11,7 +11,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 
 import sqlalchemy as sa
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
 from app.core import audit
@@ -101,11 +101,13 @@ def _admin_out(db: Session, r: PrivacyRequest) -> PrivacyRequestAdminOut:
 
 
 @router.get("/admin/privacy/requests", response_model=list[PrivacyRequestAdminOut])
-def list_requests(status: PrivacyRequestStatus | None = None, user: User = Depends(admin_only),
+def list_requests(status: PrivacyRequestStatus | None = None, limit: int = Query(200, ge=1, le=500),
+                  offset: int = Query(0, ge=0), user: User = Depends(admin_only),
                   db: Session = Depends(get_db)):
     q = sa.select(PrivacyRequest)
     q = q.where(PrivacyRequest.status == status) if status else q
-    return [_admin_out(db, r) for r in db.execute(q.order_by(PrivacyRequest.due_at).limit(200)).scalars()]
+    return [_admin_out(db, r) for r in db.execute(q.order_by(PrivacyRequest.due_at)
+                                                  .limit(limit).offset(offset)).scalars()]
 
 
 @router.patch("/admin/privacy/requests/{req_id}", response_model=PrivacyRequestAdminOut)

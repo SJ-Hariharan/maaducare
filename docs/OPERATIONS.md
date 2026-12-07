@@ -19,6 +19,9 @@ Metrics (counts and ages only, no personal data): `database_up`, `database_size_
 `restore_test_last_success_age_s`, `restore_test_last_ok`.
 
 ## 2. Proposed alert rules (operator to accept and tune)
+Implemented as Prometheus rules in `deploy/monitoring/alerts.yml` (validated with `promtool`; scraped by the
+`prometheus` service, profile `monitoring`). Routing to people (Alertmanager, pager, e-mail) is an operator choice
+and is not configured. The table is the intent; the file is authoritative for thresholds.
 | Alert | Condition | Severity |
 |---|---|---|
 | API not ready | `/api/ready` ≠ 200 for 3 min (external uptime check) | SEV2 |
@@ -35,6 +38,13 @@ Metrics (counts and ages only, no personal data): `database_up`, `database_size_
 
 Proposed availability target for a first deployment: 99.0 % monthly for `/api/ready` during 06:00–22:00 IST,
 best effort overnight (single VM, single operator). This is an operator decision.
+
+## 2a. Accounts administered by the operator
+`create-organisation`, `list-organisations`, `create-staff`, `reset-password`, `revoke-sessions [--deactivate]`
+(`python -m app.cli …` inside the api container). All are audited (`organisation.created`, `user.staff_created`,
+`user.password_reset_by_operator`, `user.sessions_revoked_by_operator`). One-time passwords are printed once and
+must be delivered out of band. Identity verification before a reset is an operating-organisation procedure
+(owner: Op) — there is no self-service reset (no SMS/OTP provider decided).
 
 ## 3. Logging
 - Format: JSON lines (`MC_LOG_FORMAT=json`): time (UTC), level, logger, message, request id, method, **path

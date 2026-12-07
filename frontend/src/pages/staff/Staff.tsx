@@ -12,6 +12,8 @@ import { fmtDate, fmtDateTime } from '../../lib/format'
 import { useI18n } from '../../i18n'
 import { EnvironmentView } from '../farmer/EnvironmentPage'
 import { Timeline } from '../farmer/AnimalDetail'
+import { StaffResourceError } from './StaffResourceError'
+import { StaffPager } from './StaffPager'
 
 interface Overview {
   role: string; organisation: string | null; farms: number; animals: number; sections: string[]
@@ -78,6 +80,7 @@ export function StaffDashboard() {
                 <span>{t(`record.purpose.${r.purpose}`)}</span><span>{t(`status.${r.status}`)}</span><span className="text-muted">{fmtDateTime(r.created_at, lang)}</span>
               </Link>
             ))}
+            {data.recent_recordings.length === 0 && <p className="p-4 text-sm text-muted">{t('staff.empty_recordings')}</p>}
           </Card>
         </>
       )}
@@ -88,11 +91,13 @@ export function StaffDashboard() {
 export function StaffCases() {
   const { t, lang } = useI18n()
   const [status, setStatus] = useState('')
-  const { data, isLoading, error } = useQuery({ queryKey: ['cases', status], queryFn: () => api<Case[]>(`/insurance/cases${status ? `?status=${status}` : ''}`) })
+  const [offset, setOffset] = useState(0)
+  const limit = 50
+  const { data, isLoading, error } = useQuery({ queryKey: ['cases', status, offset], queryFn: () => api<Case[]>(`/insurance/cases?limit=${limit}&offset=${offset}${status ? `&status=${status}` : ''}`) })
   return (
     <div>
       <PageHeader title={t('staff.cases')} action={
-        <Select value={status} onChange={(e) => setStatus(e.target.value)} className="w-48 min-h-10" aria-label={t('staff.filter_status')}>
+        <Select value={status} onChange={(e) => { setStatus(e.target.value); setOffset(0) }} className="w-48 min-h-10" aria-label={t('staff.filter_status')}>
           <option value="">{t('staff.all')}</option>{['open', 'evidence_requested', 'under_review', 'verified', 'not_verified', 'closed'].map((s) => <option key={s} value={s}>{t(`ins.status.${s}`)}</option>)}
         </Select>} />
       {isLoading && <Spinner />}
@@ -112,6 +117,7 @@ export function StaffCases() {
           </tbody>
         </table>
       </div>
+      <StaffPager offset={offset} limit={limit} count={data?.length ?? 0} onPage={setOffset} />
     </div>
   )
 }
@@ -184,7 +190,7 @@ export function StaffCaseReview() {
     onSuccess: () => { setNote(''); qc.invalidateQueries({ queryKey: ['case', id] }) },
   })
   if (isLoading) return <Spinner />
-  if (error || !c) return <ErrorNotice error={error} />
+  if (error || !c) return <StaffResourceError error={error} />
   const allMedia = [...c.evidence.map((e) => e.media), ...c.registration_media.filter((m) => !c.evidence.some((e) => e.media.id === m.id))]
   const toggle = (mid: string) => setCompare((x) => (x.includes(mid) ? x.filter((y) => y !== mid) : [...x.slice(-1), mid]))
   const comparing = allMedia.filter((m) => compare.includes(m.id))
@@ -220,15 +226,18 @@ export function StaffCaseReview() {
             <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
               {c.evidence.map((e) => <MediaTile key={e.id} m={e.media} label={t(`role.${e.role}`)} selected={compare.includes(e.media.id)} onClick={() => toggle(e.media.id)} />)}
             </div>
+            {c.evidence.length === 0 && <Empty>{t('staff.empty_evidence')}</Empty>}
             <h2 className="mb-2 mt-4 font-bold">{t('staff.registered_media')}</h2>
             <div className="grid grid-cols-3 gap-2 md:grid-cols-6">
               {c.registration_media.map((m) => <MediaTile key={m.id} m={m} selected={compare.includes(m.id)} onClick={() => toggle(m.id)} />)}
             </div>
+            {c.registration_media.length === 0 && <Empty>{t('staff.empty_recordings')}</Empty>}
           </section>
           <section>
             <h2 className="mb-2 font-bold">{t('staff.timeline')}</h2>
             <Card className="max-h-96 overflow-y-auto text-sm">
               {c.timeline.map((e) => <div key={e.id} className="border-b border-line py-1 last:border-0">{fmtDateTime(e.occurred_at, lang)} — {t(`timeline.${e.event_type}`)} {e.summary.reference ?? ''} {e.summary.status ? t(`status.${e.summary.status}`) : ''}</div>)}
+              {c.timeline.length === 0 && <p className="text-muted">{t('staff.empty_history')}</p>}
             </Card>
           </section>
         </div>
@@ -243,6 +252,7 @@ export function StaffCaseReview() {
             <h2 className="mb-2 flex items-center gap-2 font-bold"><ShieldAlert className="size-5" />{t('staff.flags')} ({c.flags.length})</h2>
             <Notice className="mb-2">{t('staff.flag_disclaimer')}</Notice>
             <div className="space-y-2">{c.flags.map((f) => <FlagCard key={f.id} f={f} onDone={() => qc.invalidateQueries({ queryKey: ['case', id] })} />)}</div>
+            {c.flags.length === 0 && <Empty>{t('staff.no_flags')}</Empty>}
           </div>
           {canAct && (
             <Card className="space-y-3">
@@ -307,7 +317,9 @@ export function StaffCaseReview() {
 export function StaffFlags() {
   const { t } = useI18n()
   const qc = useQueryClient()
-  const { data, isLoading, error } = useQuery({ queryKey: ['flags'], queryFn: () => api<Flag[]>('/evidence-flags') })
+  const [offset, setOffset] = useState(0)
+  const limit = 100
+  const { data, isLoading, error } = useQuery({ queryKey: ['flags', offset], queryFn: () => api<Flag[]>(`/evidence-flags?limit=${limit}&offset=${offset}`) })
   return (
     <div>
       <PageHeader title={t('staff.flags')} />
@@ -322,6 +334,7 @@ export function StaffFlags() {
           <FlagCard f={f} onDone={() => qc.invalidateQueries({ queryKey: ['flags'] })} />
         </div>
       ))}</div>
+      <StaffPager offset={offset} limit={limit} count={data?.length ?? 0} onPage={setOffset} />
     </div>
   )
 }
@@ -343,6 +356,7 @@ export function StaffFarms() {
           </Link>
         ))}
       </div>
+      {data?.length === 0 && <Empty>{t('staff.empty_animals')}</Empty>}
     </div>
   )
 }
@@ -353,7 +367,7 @@ export function StaffFarm() {
   const { user } = useAuth()
   const { data, isLoading, error } = useQuery({ queryKey: ['farm-animals', id], queryFn: () => api<Animal[]>(`/farms/${id}/animals`) })
   if (isLoading) return <Spinner />
-  if (error) return <ErrorNotice error={error} />
+  if (error) return <StaffResourceError error={error} />
   return (
     <div>
       <PageHeader title={t('staff.farms')} back="/staff/farms" />
@@ -406,7 +420,7 @@ export function StaffAnimal() {
     onSuccess: () => qc.invalidateQueries({ queryKey: ['animal', id] }),
   })
   if (isLoading) return <Spinner />
-  if (error || !a) return <ErrorNotice error={error} />
+  if (error || !a) return <StaffResourceError error={error} />
   return (
     <div>
       <PageHeader title={`${a.name || a.local_id} (${a.local_id})`} back={`/staff/farms/${a.farm_id}`} />
@@ -449,16 +463,19 @@ export function StaffAnimal() {
             ))}
           </Card>
         )}
+        {seesHealth && obs.error && <StaffResourceError error={obs.error} />}
         {isVet && a.viewer_can_add_health && <Card><h2 className="mb-2 font-bold">{t('vet.add_record')}</h2><VetRecordForm animalId={a.id} /></Card>}
         {isVet && !a.viewer_can_add_health && <Notice>{t('vet.read_only_grant')}</Notice>}
         {recs.data && (
           <Card className="lg:col-span-2">
             <h2 className="mb-2 font-bold">{t('home.recent')}</h2>
+            {recs.data.length === 0 && <Empty>{t('staff.empty_recordings')}</Empty>}
             <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
               {recs.data.flatMap((r) => r.media.map((m) => <MediaTile key={m.id} m={m} label={`${t(`record.purpose.${r.purpose}`)} · ${t(`status.${r.status}`)}`} />))}
             </div>
           </Card>
         )}
+        {recs.error && <StaffResourceError error={recs.error} />}
       </div>
     </div>
   )
@@ -467,7 +484,9 @@ export function StaffAnimal() {
 export function StaffAudit() {
   const { t, lang } = useI18n()
   const { user } = useAuth()
-  const { data, isLoading, error } = useQuery({ queryKey: ['audit'], queryFn: () => api<{ seq: number; occurred_at: string; actor: string | null; actor_role: string | null; action: string; entity_type: string; entity_id: string | null; details: Record<string, unknown>; hash: string }[]>('/admin/audit') })
+  const [offset, setOffset] = useState(0)
+  const limit = 100
+  const { data, isLoading, error } = useQuery({ queryKey: ['audit', offset], queryFn: () => api<{ seq: number; occurred_at: string; actor: string | null; actor_role: string | null; action: string; entity_type: string; entity_id: string | null; details: Record<string, unknown>; hash: string }[]>(`/admin/audit?limit=${limit}&offset=${offset}`) })
   const verify = useMutation({ mutationFn: () => api<{ valid: boolean; checked: number; broken_at_seq?: number; reason?: string }>('/admin/audit/verify') })
   return (
     <div>
@@ -490,6 +509,8 @@ export function StaffAudit() {
             </tr>))}</tbody>
         </table>
       </div>
+      {data?.length === 0 && <Empty>{t('staff.empty_audit')}</Empty>}
+      <StaffPager offset={offset} limit={limit} count={data?.length ?? 0} onPage={setOffset} />
     </div>
   )
 }
@@ -497,7 +518,9 @@ export function StaffAudit() {
 export function StaffJobs() {
   const { t, lang } = useI18n()
   const qc = useQueryClient()
-  const { data, isLoading, error } = useQuery({ queryKey: ['jobs'], queryFn: () => api<Job[]>('/admin/jobs'), refetchInterval: 5000 })
+  const [offset, setOffset] = useState(0)
+  const limit = 100
+  const { data, isLoading, error } = useQuery({ queryKey: ['jobs', offset], queryFn: () => api<Job[]>(`/admin/jobs?limit=${limit}&offset=${offset}`), refetchInterval: 5000 })
   const requeue = useMutation({ mutationFn: (jid: string) => api(`/admin/jobs/${jid}/requeue`, { method: 'POST' }), onSuccess: () => qc.invalidateQueries({ queryKey: ['jobs'] }) })
   return (
     <div>
@@ -515,6 +538,7 @@ export function StaffJobs() {
           {j.last_error && <pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap rounded bg-paper p-2 text-xs">{j.last_error}</pre>}
         </Card>
       ))}</div>
+      <StaffPager offset={offset} limit={limit} count={data?.length ?? 0} onPage={setOffset} />
     </div>
   )
 }

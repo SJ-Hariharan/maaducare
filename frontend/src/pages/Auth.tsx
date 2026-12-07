@@ -1,11 +1,11 @@
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useState } from 'react'
 import { useForm } from 'react-hook-form'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { z } from 'zod'
 import { api } from '../api/client'
 import type { User } from '../api/types'
-import { Button, ErrorNotice, Field, Input } from '../components/ui'
+import { Button, ErrorNotice, Field, Input, Notice } from '../components/ui'
 import { useAuth } from '../lib/auth'
 import { useI18n } from '../i18n'
 
@@ -42,10 +42,19 @@ function Shell({ children }: { children: React.ReactNode }) {
   )
 }
 
+/** After signing in again, go back to the page the person was on — only within their own part of the app. */
+export function returnPath(path: string, role: User['role']): string {
+  const home = role === 'farmer' ? '/' : '/staff'
+  if (!path.startsWith('/') || path.startsWith('//') || path === '/' || path.startsWith('/register')) return home
+  return (role === 'farmer') === !path.startsWith('/staff') ? path : home
+}
+
 export function LoginPage() {
   const { t } = useI18n()
   const { login } = useAuth()
   const nav = useNavigate()
+  const loc = useLocation()
+  const expired = sessionStorage.getItem('mc.session_expired') === '1'
   const [err, setErr] = useState<unknown>(null)
   const schema = z.object({ phone, password: z.string().min(1) })
   const { register, handleSubmit, formState } = useForm<z.input<typeof schema>>({ resolver: zodResolver(schema) })
@@ -54,7 +63,8 @@ export function LoginPage() {
     try {
       const r = await api<{ access_token: string; user: User }>('/auth/login', { method: 'POST', body: schema.parse(v) })
       login(r.access_token, r.user)
-      nav(r.user.role === 'farmer' ? '/' : '/staff', { replace: true })
+      sessionStorage.removeItem('mc.session_expired')
+      nav(returnPath(loc.pathname + loc.search, r.user.role), { replace: true })
     } catch (e) {
       setErr(e)
     }
@@ -62,6 +72,7 @@ export function LoginPage() {
   return (
     <Shell>
       <form onSubmit={onSubmit} className="space-y-4" noValidate>
+        {expired && <Notice>{t('auth.session_expired')}</Notice>}
         <Field label={t('auth.phone')} error={formState.errors.phone && t(`err.${formState.errors.phone.message}`)}>
           <Input {...register('phone')} type="tel" inputMode="tel" autoComplete="tel" placeholder="98765 43210" />
         </Field>

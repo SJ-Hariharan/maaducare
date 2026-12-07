@@ -4,7 +4,8 @@
  */
 import { expect, test } from '@playwright/test'
 
-const phone = () => '96' + String(Date.now()).slice(-8)
+// Unique across parallel workers (Date.now() alone collides within one millisecond).
+const phone = () => '96' + String(Math.floor(Math.random() * 1e8)).padStart(8, '0')
 
 test('farmer edits farm and animal details, then signs out everywhere', async ({ page, request }) => {
   const r = await request.post('/api/v1/auth/register', {

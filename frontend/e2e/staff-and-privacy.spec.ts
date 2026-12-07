@@ -15,8 +15,8 @@ const DEMO_PASS = 'demo-pass-2026'
 const ADMIN = '9000000005'
 const INSURER = '9000000003'
 const VET = '9000000002'
-let seq = 0
-const phone = () => '96' + String(Date.now() + seq++).slice(-8)
+// Unique across parallel workers (Date.now() alone collides within one millisecond).
+const phone = () => '96' + String(Math.floor(Math.random() * 1e8)).padStart(8, '0')
 
 async function apiLogin(request: APIRequestContext, p: string, pw = DEMO_PASS) {
   const r = await request.post('/api/v1/auth/login', { data: { phone: p, password: pw } })

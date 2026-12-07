@@ -12,7 +12,7 @@ jobs:
     runs-on: ubuntu-24.04
     services:
       postgres:   # disposable CI database: the PostgreSQL test fixture drops and recreates its public schema
-        image: postgres:16-alpine
+        image: postgres:17-alpine
         env: {POSTGRES_USER: ci, POSTGRES_PASSWORD: ci-only-password, POSTGRES_DB: maaducare_test}
         ports: ["5432:5432"]
         options: --health-cmd "pg_isready -U ci" --health-interval 5s --health-retries 20

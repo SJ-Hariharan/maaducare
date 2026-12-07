@@ -3,7 +3,7 @@
 Copy into the release ticket; every line needs a name, date and evidence link. "Not applicable" needs a reason.
 
 ## A. Code and tests (CI must be green on the release commit)
-- [ ] Backend tests on SQLite and PostgreSQL 16 (`.github/workflows/ci.yml` → `backend`)
+- [ ] Backend tests on SQLite and PostgreSQL 17 (`.github/workflows/ci.yml` → `backend`)
 - [ ] Migrations: upgrade, downgrade one step, upgrade, `alembic check` (CI); migration docstring states data impact
 - [ ] Upgrade test from the previous release's schema **with representative data** (procedure: OPERATIONS.md §6)
 - [ ] Frontend vitest, `tsc -b`, production build (CI `frontend`)

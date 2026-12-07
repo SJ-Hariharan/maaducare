@@ -42,7 +42,12 @@ def register(body: RegisterIn, request: Request, db: Session = Depends(get_db)):
     user = User(phone=body.phone, full_name=body.full_name.strip(), password_hash=hash_password(body.password),
                 role=Role.farmer, preferred_language=body.preferred_language)
     db.add(user)
-    db.flush()
+    try:
+        db.flush()
+    except sa.exc.IntegrityError:
+        # Two registrations for the same phone can both pass the check above; the unique index decides.
+        db.rollback()
+        raise HTTPException(409, "phone_already_registered") from None
     for purpose, granted in ((ConsentPurpose.data_storage, True),
                              (ConsentPurpose.research_use, body.consent_research_use),
                              (ConsentPurpose.location, body.consent_location)):

@@ -13,21 +13,22 @@
 | Body condition score | Manual entry only; no visual scoring |
 | Muzzle identity matching | Offline evaluation on a public US beef-cattle dataset only (docs/AI_EVALUATION.md). **Not integrated** into the app and not usable for insurance decisions |
 | Pashu Aadhaar | Stored as entered (format check only); no government-system verification exists in this build |
-| Tamil text | Written by the team; needs review by native-speaking extension staff |
+| Tamil text | Written by the team and by Codex (upload, retry, staff-workflow and session-expiry strings added 2026-12-07); all needs review by native-speaking extension staff |
 
 ## Technical limits
-- Production topology (`deploy/compose.prod.yml`: TLS edge, S3 storage, separate media-sandbox container, secrets as files) is validated as configuration and partly in local Docker, but has **never run against a real bucket, domain, certificate or log store**.
-- S3 adapter is tested against an emulator (moto), not a real provider; S3-compatible services must offer strong list-after-write consistency for chunk staging.
+- Production topology (`deploy/compose.prod.yml`: TLS edge, S3 storage, separate media-sandbox container, secrets as files, Prometheus) has run end to end in a **disposable local rehearsal** (`deploy/rehearsal/run.sh`, SeaweedFS as S3, Caddy local CA), including backup, restore and disaster recovery. It has **never run against a real provider bucket, public domain/certificate, log store or alert receiver**.
+- S3 adapter is tested against moto and SeaweedFS, not a real provider; S3-compatible services must offer strong list-after-write consistency for chunk staging.
 - Media sandbox: parser CVEs without upstream fixes remain exploitable inside the sandbox; no malware scanning.
 - Duration/resolution/decodability are checked during processing, not at upload: an unusable file is accepted and the recording then shows a specific "could not process" reason.
 - Near-duplicate search loads all perceptual hashes into memory — fine for thousands of images, needs an index (BK-tree / LSH / pgvector) at scale.
-- Uploads do not continue while the app is closed; drafts live in IndexedDB, which the browser may evict under storage pressure.
+- Uploads do not continue while the app is closed; drafts live in IndexedDB, which the browser may evict under storage pressure. Cross-tab single flight uses Web Locks; where they are missing it falls back to a localStorage lease (120 s), so a tab that crashes mid-upload can delay another tab's resume by up to 2 minutes.
+- None of the upload-recovery behaviour has been tried on a physical phone or a real weak network (procedure: docs/FIELD_TEST_PROCEDURE.md).
 - Offline: the app shell and recently viewed API GETs are cached; creating records requires a connection.
 - iOS: HEIC photos are rejected with guidance; in-app recording depends on Safari's MediaRecorder (iOS 14.3+). Live camera was not testable in our development browser.
-- No self-service password reset (needs an SMS/other channel decision); no farm-member management screen; operator session revocation is CLI-only.
+- No self-service password reset (needs an SMS/other channel decision): an operator can issue a one-time password (`reset-password`, sessions revoked, audited); no farm-member management screen; staff provisioning and session revocation are CLI-only.
 - No SMS/WhatsApp notifications (provider costs); in-app notifications only.
 - Weather: the free Open-Meteo API is refused in production; a paid plan (or `disabled`) is required; requests are not yet de-duplicated by grid cell.
 - Retention: no automatic expiry by category — erasure is executed by staff on request; periods await counsel (PRIVACY_OPERATIONS.md).
-- Local development database is PostgreSQL 14, which reached end of life on 12 Nov 2026; CI, Compose and production files use PostgreSQL 16.
-- npm production dependencies have known moderate/high advisories (react-router 6, zod 3) whose fixes need major upgrades.
+- Local development database is PostgreSQL 14, which reached end of life on 12 Nov 2026; CI, Compose and production files use PostgreSQL 17.
+- npm: production dependencies have no known advisories; 4 moderate advisories remain in the build-time chain vite-plugin-pwa → workbox-build → glob/minimatch (no fixed workbox release yet).
 - See docs/PILOT_VALIDATION.md for the external validation still required before any pilot and docs/PRODUCTION_READINESS.md for the release classification.
