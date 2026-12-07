@@ -50,18 +50,37 @@ def muzzle():
             wf("ml/muzzle/eval_export.py", "eval_export.py"),
             code("!wget -q -O muzzle.zip 'https://zenodo.org/records/6324361/files/BeefCattle_Muzzle_database.zip?download=1'\n"
                  "!md5sum muzzle.zip  # expect f2b19d9bab2fc668460a796259944204"),
-            code("!python train_embed.py muzzle.zip split.json work/muzzle_v1 15 42\n!python eval_export.py muzzle.zip split.json work/muzzle_v1 42\n!sha256sum work/muzzle_v1/*.onnx")]
+            code("!python train_embed.py muzzle.zip split.json work/muzzle_v1 15 42\n!python eval_export.py muzzle.zip split.json work/muzzle_v1 42\n!sha256sum work/muzzle_v1/*.onnx"),
+            md("### Deployed thresholds (open-set, calib identities only) and blur gate\nThese use the deployed preprocessing in "
+               "`backend/app/inference/muzzle_embed.py`, which needs the view gate: add the `view_gate_v1.onnx` output of the "
+               "`view_gate_v1` notebook to `work/models/` (or retrieve it as in `ml/README.md`) before running this cell."),
+            wf("backend/app/inference/__init__.py"), wf("backend/app/inference/imaging.py"), wf("backend/app/inference/muzzle_embed.py"),
+            wf("ml/muzzle/open_set_thresholds.py", "open_set_thresholds.py"), wf("ml/muzzle/blur_threshold.py", "blur_threshold.py"),
+            code("!mkdir -p work/models && cp work/muzzle_v1/muzzle_embedder_v1.onnx work/models/\n"
+                 "!python blur_threshold.py muzzle.zip split.json work/muzzle_v1/identity_split.json work/blur_threshold_v1.json\n"
+                 "!python open_set_thresholds.py muzzle.zip split.json work/muzzle_v1/identity_split.json work/models "
+                 "'{\"min_luma\": 35, \"min_sharpness\": 1.25, \"min_gate_prob\": 0.5}' work/open_set_v1.json 42")]
+
+def gate():
+    return [md(PRE[0] + "\n\n## Input view gate v1 (muzzle / rear_top / side / other)\nNeeds the outputs of the other three "
+               "notebooks' data steps: the muzzle zip + identity split, the BCS frame sample + animal split, the UBC videos + "
+               "manifest + segmenter. Run those cells first in this session (or attach their outputs)."), SETUP,
+            wf("backend/app/inference/__init__.py"), wf("backend/app/inference/gait.py"),
+            wf("ml/gate/train_view_gate.py", "train_view_gate.py"),
+            code("!python train_view_gate.py muzzle.zip work/muzzle_v1/identity_split.json split.json sample_v1/frames.csv sample_v1/img "
+                 "work/bcs_v1/animal_split.json manifest_ubc_v1.csv ubc/videos work/cow_segmenter_lraspp_v1.onnx work/gate_v1 42\n"
+                 "!sha256sum work/gate_v1/*.onnx")]
 
 def bcs():
     return [md(PRE[0] + "\n\n## Body-condition-score model v1 (Ruchay et al., Zenodo 20290988, CC BY 4.0)\nOnly 2 RGB frames per animal visit are "
                "read by HTTP range requests; the 80 GB archives are not downloaded."), SETUP,
-            code("%%writefile httpzip.py\n" + (ROOT.parent / "maaducare-data/tools/httpzip.py").read_text()),
+            wf("ml/tools/httpzip.py", "httpzip.py"),
             wf("ml/bcs/sample_frames.py", "sample_frames.py"), wf("ml/bcs/train_bcs.py", "train_bcs.py"),
             code("!wget -q -O Dataset.xlsx 'https://zenodo.org/records/20290988/files/Dataset.xlsx?download=1'\n!md5sum Dataset.xlsx  # expect 30868f345998cac63a48158b11c47983\n"
                  "!python sample_frames.py Dataset.xlsx . sample_v1 2 4"),
             code("!python train_bcs.py sample_v1/frames.csv sample_v1/img work/bcs_v1 12 42\n!sha256sum work/bcs_v1/*.onnx work/bcs_v1/*.json")]
 
-for name, cells in (("lameness_v1", lameness()), ("muzzle_v1", muzzle()), ("bcs_v1", bcs())):
+for name, cells in (("lameness_v1", lameness()), ("muzzle_v1", muzzle()), ("bcs_v1", bcs()), ("view_gate_v1", gate())):
     nb = nbf.v4.new_notebook(); nb.cells = cells
     nb.metadata = {"kernelspec": {"name": "python3", "display_name": "Python 3"}, "kaggle": {"accelerator": "gpu", "isInternetEnabled": True}}
     nbf.write(nb, Path(__file__).parent / f"{name}.ipynb"); print("wrote", name)
