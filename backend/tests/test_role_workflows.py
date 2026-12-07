@@ -314,6 +314,7 @@ ID_ROUTE_COVERAGE = {
     ("GET", "/recordings/{rec_id}"), ("POST", "/recordings/{rec_id}/media"),
     ("GET", "/media/{asset_id}/upload"), ("PUT", "/media/{asset_id}/chunk"),
     ("POST", "/media/{asset_id}/complete"), ("POST", "/recordings/{rec_id}/submit"),
+    ("POST", "/recordings/{rec_id}/retry"),
     ("DELETE", "/media/{asset_id}"), ("GET", "/media/{asset_id}/content"),
     ("POST", "/admin/jobs/{job_id}/requeue"),
     ("GET", "/insurance/cases/{case_id}"), ("POST", "/insurance/cases/{case_id}/evidence"),
