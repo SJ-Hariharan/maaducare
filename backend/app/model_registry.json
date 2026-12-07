@@ -43,6 +43,31 @@
       "licence": "Code: repository licence. Fine-tuned on the beef cattle muzzle database (Zenodo 6324361, CC BY 4.0) from torchvision ResNet-50 ImageNet weights (BSD-3-Clause). View gate: torchvision MobileNetV3-Large weights (BSD-3-Clause) + logistic head trained on the CC BY 4.0 datasets in ml/DATASETS.md.",
       "card": "ml/muzzle/MODEL_CARD.md",
       "evaluation": "ml/muzzle/EVALUATION.md"
+    },
+    "bcs": {
+      "name": "maaducare-bcs",
+      "version": "1.0.0",
+      "enabled": true,
+      "file": "bcs_resnet50_v1.onnx",
+      "sha256": "5f771342980b3e0d8217ee93620d5d683c6fdacab226e00e2bfc63f2f2ee76e3",
+      "extra_files": {
+        "head": {
+          "file": "bcs_head_v1.json",
+          "sha256": "f0c1c82f16e415a740afdb90dd8a2e1d5163f5c5f255bf80aa282d4af03835fa"
+        },
+        "view_gate": {
+          "file": "view_gate_v1.onnx",
+          "sha256": "6555d73360dd056689b06335f49f73e241870a73d76cf52d7d21c6126dccdab7"
+        }
+      },
+      "quality": {
+        "min_luma": 35,
+        "min_sharpness": 160,
+        "min_gate_prob": 0.5
+      },
+      "licence": "Code: repository licence. Fine-tuned on the Ruchay et al. cattle BCS dataset (Zenodo, CC BY 4.0; RGB frames of a parlour camera) from torchvision ResNet-50 ImageNet weights (BSD-3-Clause). See ml/DATASETS.md.",
+      "card": "ml/bcs/MODEL_CARD.md",
+      "evaluation": "ml/bcs/EVALUATION.md"
     }
   }
 }

@@ -356,7 +356,13 @@ def _model_row(r, e) -> str:
     else:
         out = e(r.failure_reason or "no value produced")
     q = r.quality or {}
-    checks = "; ".join(f"{c.get('name')}={c.get('value')}{'' if c.get('passed') else ' ✗'}" for c in q.get("checks", []) if isinstance(c, dict))
+    flat = []
+    for c in q.get("checks", []) or []:  # BCS nests per-image checks: {"image": i, "checks": [...]}
+        if isinstance(c, dict) and isinstance(c.get("checks"), list):
+            flat += [dict(x, name=f"image{c.get('image')}.{x.get('name')}") for x in c["checks"] if isinstance(x, dict)]
+        elif isinstance(c, dict):
+            flat.append(c)
+    checks = "; ".join(f"{c.get('name')}={c.get('value')}{'' if c.get('passed') else ' ✗'}" for c in flat)
     quality = f"{e(str(q.get('decision', 'n/a')))}{(' — ' + e(str(q['reason']))) if q.get('reason') else ''}<br><small>{e(checks)}</small>"
     u = r.uncertainty or {}
     unc = e(f"80% interval {u['interval_80'][0]}–{u['interval_80'][1]}") if isinstance(u.get("interval_80"), list) else e(str(u.get("note", "")))
