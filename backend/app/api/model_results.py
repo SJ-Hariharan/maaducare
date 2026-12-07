@@ -82,6 +82,12 @@ def decide(query_id:uuid.UUID,body:IdentityDecisionIn,user:User=Depends(get_curr
     insurer_ok = farm is not None and user.role==Role.insurer and rec.insurance_case_id is not None and can_access_farm(db,user,farm,"insurance")
     if not q or not (staff_ok or insurer_ok):
         raise HTTPException(404,"identity_query_not_found")
+    # A human decision refers to one of the candidates actually offered for review, never to an arbitrary animal.
+    offered={str(c.get("animal_id")) for c in (q.candidates or [])}
+    if body.candidate_animal_id is not None and str(body.candidate_animal_id) not in offered:
+        raise HTTPException(422,"candidate_not_offered")
+    if body.decision=="confirmed" and body.candidate_animal_id is None:
+        raise HTTPException(422,"candidate_required")
     q.decision=body.decision;q.decision_by=user.id;q.decision_note=body.note;q.decided_at=datetime.now(timezone.utc)
     audit.record(db,action="identity_query.decision",entity_type="identity_query",entity_id=q.id,actor=user,farm_id=farm.id,details={"decision":body.decision,"candidate_animal_id":str(body.candidate_animal_id) if body.candidate_animal_id else None})
     db.commit();return identity_out(db,q,user)

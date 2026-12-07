@@ -67,7 +67,9 @@ def test_identity_decision_audit_and_no_animal_mutation(client,make_farmer,jpeg_
     run=client.get(f"/api/v1/recordings/{rec_id}/model-runs",headers=owner["headers"]).json()[0]
     qid=run["identity"]["id"]
     before=client.get(f"/api/v1/animals/{animal['id']}",headers=owner["headers"]).json()
-    decision=client.post(f"/api/v1/identity-queries/{qid}/decision",headers=owner["headers"],json={"decision":"confirmed","note":"Human review only"})
+    # "Confirmed" must name an offered candidate; this query has none (no enrolment).
+    assert client.post(f"/api/v1/identity-queries/{qid}/decision",headers=owner["headers"],json={"decision":"confirmed","note":"x"}).status_code==422
+    decision=client.post(f"/api/v1/identity-queries/{qid}/decision",headers=owner["headers"],json={"decision":"rejected","note":"Human review only"})
     assert decision.status_code==200,decision.text
     assert client.post(f"/api/v1/identity-queries/{qid}/decision",headers=other["headers"],json={"decision":"rejected"}).status_code==404
     after=client.get(f"/api/v1/animals/{animal['id']}",headers=owner["headers"]).json()
