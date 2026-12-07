@@ -1,5 +1,22 @@
 {
   "schema": 1,
-  "note": "Trained artifacts are NOT in Git. Retrieve/rebuild them with ml/README.md; files live in MC_MODEL_DIR. A task is enabled only after its artifact, evaluation and model card exist.",
-  "models": {}
+  "note": "Trained artifacts are NOT in Git. Rebuild or retrieve them with ml/README.md into MC_MODEL_DIR; every file is SHA-256 verified before use. Rollback: set enabled=false or point the entry at the previous version's files.",
+  "models": {
+    "lameness": {
+      "name": "maaducare-lameness-gait",
+      "version": "1.0.0",
+      "enabled": true,
+      "file": "lameness_gait_v1.json",
+      "sha256": "745ac53867c53375b6c06c227a3a0309ded6b21445fd2cb5ab0f173a06000548",
+      "extra_files": {
+        "segmenter": {
+          "file": "cow_segmenter_lraspp_v1.onnx",
+          "sha256": "6a8b1122e7d398e027b97596aef4b9cb84421d0a2f87d9ff07770147c150cc51"
+        }
+      },
+      "licence": "Code: repository licence. Head trained on UBC lameness hierarchy videos (CC BY 4.0, doi:10.5683/SP3/QF1VTK). Segmenter: torchvision LR-ASPP MobileNetV3 weights (BSD-3-Clause).",
+      "card": "ml/lameness/MODEL_CARD.md",
+      "evaluation": "ml/lameness/EVALUATION.md"
+    }
+  }
 }
