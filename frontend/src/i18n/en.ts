@@ -504,6 +504,8 @@ export const en = {
   'result.retry_failed': 'Could not start processing again. Please try later.',
   'upload.storage_full': 'There is not enough space on this phone to save this draft. Free some space and try again.',
   'home.uploading': 'Uploading: {pct}%',
+  // lead: session expiry
+  'auth.session_expired': 'Your session ended. Sign in again to continue where you were. Unsent recordings are still saved on this phone.',
 } as const
 
 export type MsgKey = keyof typeof en
