@@ -344,6 +344,7 @@ class MediaSlotIn(BaseModel):
     kind: MediaKind
     mime_type: str = Field(max_length=80)
     size_bytes: int = Field(gt=0)
+    client_file_ref: str | None = Field(default=None, max_length=64)
     filename: str | None = Field(default=None, max_length=200)
     captured_at: datetime | None = None
     capture_source: Literal["camera", "gallery"] = "camera"
@@ -422,6 +423,7 @@ class RecordingOut(ORM):
     jobs: list[JobOut] = []
     animal_name: str | None = None
     observation: ObservationOut | None = None
+    retry_allowed: bool = False
 
 
 # ---------- insurance ----------

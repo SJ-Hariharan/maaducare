@@ -16,7 +16,7 @@ import sqlalchemy as sa
 from app.core import audit
 from app.core.db import SessionLocal
 from app.core.storage import get_storage
-from app.models import AnalysisResult, Animal, MediaAsset, ProcessingJob, RecordingSession, TriageAssessment
+from app.models import AnalysisResult, Animal, MediaAsset, ProcessingJob, RecordingSession, TimelineEvent, TriageAssessment
 from app.models.enums import (
     JobStatus,
     MediaKind,
@@ -225,8 +225,15 @@ def _finish(db, rec, job, final: RecordingStatus, detail: str | None = None):
         events.notify(db, rec.created_by_id, kind="recording_result", title=title,
                       params={"animal": animal.name or animal.local_id, "purpose": rec.purpose.value},
                       link=f"/recordings/{rec.id}")
-        events.timeline(db, rec.animal_id, event_type="recording_result", ref_type="recording", ref_id=rec.id,
-                        summary={"status": final.value, "purpose": rec.purpose.value})
+        if final != RecordingStatus.FAILED:
+            exists = db.execute(sa.select(sa.exists().where(
+                TimelineEvent.event_type == "recording_result",
+                TimelineEvent.ref_type == "recording",
+                TimelineEvent.ref_id == rec.id,
+            ))).scalar()
+            if not exists:
+                events.timeline(db, rec.animal_id, event_type="recording_result", ref_type="recording", ref_id=rec.id,
+                                summary={"status": final.value, "purpose": rec.purpose.value})
         audit.record(db, action=f"recording.{final.value.lower()}", entity_type="recording", entity_id=rec.id,
                      farm_id=farm.id, details={"job_id": str(job.id), "attempts": job.attempts, "detail": detail})
 
