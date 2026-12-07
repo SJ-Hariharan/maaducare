@@ -18,7 +18,7 @@ export interface IdentityQueryOut {
 export interface ModelRunOut {
   id: string; recording_id: string; animal_id: string; media_asset_ids: string[]; task: 'lameness' | 'muzzle_embed' | 'bcs'
   status: 'ok' | 'abstained' | 'not_run' | 'error'; model: { name: string; version: string; sha256: string } | null
-  quality: { decision: 'accepted' | 'rejected'; checks: { id: string; passed: boolean; value?: unknown; requirement?: string }[]; reason: string | null }
+  quality: { decision: 'accepted' | 'rejected'; checks: { name: string; passed: boolean; value?: unknown }[]; reason: string | null }
   output: Record<string, any>; uncertainty: Record<string, any>; failure_reason: string | null
   limitations: string[]; next_step: string; created_at: string; corrections: CorrectionOut[]; identity: IdentityQueryOut | null
 }

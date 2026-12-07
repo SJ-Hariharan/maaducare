@@ -33,6 +33,8 @@ export function useRecording(id: string) {
   return q
 }
 
+// Model tasks render as ModelRunCards (with version, quality, uncertainty); not repeated as generic modules.
+const MODEL_TASKS = ['lameness', 'bcs', 'muzzle_embed']
 const ORDER = ['triage', 'recording_suitability', 'media_quality', 'evidence_integrity', 'animal_presence', 'gait_screening']
 const STATUS_ICON = {
   ok: [CheckCircle2, 'text-leaf-700'], warning: [TriangleAlert, 'text-turmeric-700'], inconclusive: [TriangleAlert, 'text-clay-700'],
@@ -156,7 +158,7 @@ export function RecordingResultPage() {
       {!active && results.length > 0 && (
         <section className="space-y-2">
           <h2 className="font-bold">{t('result.what_we_checked')}</h2>
-          {results.filter((r) => r.module !== 'triage').map((r) => <ModuleCard key={r.id} r={r} />)}
+          {results.filter((r) => r.module !== 'triage' && !MODEL_TASKS.includes(r.module)).map((r) => <ModuleCard key={r.id} r={r} />)}
         </section>
       )}
       {!active && (
