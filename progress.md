@@ -226,3 +226,29 @@ docs/ENGINEERING_TASK_BOARD.md.
   - Details: docs/TEST_PLAN.md.
 - **Classification:** engineering-complete; not pilot-ready; not production-ready (docs/PRODUCTION_READINESS.md).
   Physical-phone testing is not done; the procedure is in docs/FIELD_TEST_PROCEDURE.md.
+
+## 2026-12-08 — Model release v1 (lead: Claude; implementation partner: Codex)
+Branch `models-v1` (from `engineering-completion` @ bf32fef). Board: docs/MODEL_TASK_BOARD.md.
+
+- **Models, all registered with hash-verified artifacts, quality gates and abstention:**
+  - Lameness v1: LOSO MAE 0.294 vs 0.317 baseline.
+  - Muzzle embedder v1: open-set thresholds from calibration identities only.
+  - View gate v1.
+  - BCS v1: test visit MAE 0.159 vs 0.196 ridge.
+  - Cards and evaluations are under `ml/`.
+- **Integration:**
+  - Results persist in new tables.
+  - Vet corrections are added; the model output itself is kept.
+  - Identity candidates are offered only at or above the review threshold.
+  - Identity decisions are made by a human, and only on offered candidates.
+  - The insurer sees only case-linked runs; the report has auditable model rows.
+- **Results:**
+  - Backend 174/174 on SQLite and on PostgreSQL.
+  - vitest 38; build OK.
+  - Playwright 13/13 with real media.
+  - Migration with retained data passed.
+- **Not done:**
+  - Kaggle runs (owner sign-in).
+  - Physical-phone test.
+  - Vet validation of any model output.
+- Nothing pushed.

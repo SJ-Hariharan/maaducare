@@ -111,3 +111,17 @@ Defects found by the integrated runs and fixed (each with a regression test that
 - Open evidence-flag counts were visible to roles without insurance scope.
 - The pg_dump 17 / PostgreSQL 16 restore incompatibility.
 - Several production-compose defects (missing privacy env passthrough, redis `setpriv` under `cap_drop`, metrics mounts, duplicated security headers).
+
+## Model release v1 (2026-12-08, branch `models-v1`)
+Exact commands, journeys and bugs found: docs/submission/EVIDENCE.md.
+
+| Gate | Result |
+|---|---|
+| Backend, SQLite | 174/174 passed |
+| Backend, PostgreSQL 17 (disposable `maaducare_test`) | 174/174 passed |
+| `alembic check` | clean |
+| Migration with retained data (previous-release DB, real recordings) | upgrade → downgrade → upgrade identical; old recordings served |
+| vitest / `tsc -b` / `npm run build` | 38/38 / clean / OK |
+| Playwright, real media through API + RQ worker + sandboxed ONNX | 13/13, including 4 model journeys (Pixel 7 emulation, not a phone) |
+
+Not tested: Kaggle execution of the notebooks; physical phones; live animals; vet/insurer/Tamil review.

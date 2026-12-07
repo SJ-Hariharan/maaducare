@@ -10,7 +10,9 @@ outside the repository, e.g. `../maaducare-data/e2e_media/`):
 | `muzzle_0600_enrol_{1,2,3}.jpg` (DSCF camera) and `muzzle_0600_query_dji.jpg` (DJI camera: **changed camera**) | Muzzle database, folder `cattle_0600` (a **test** identity: never used for training or thresholds) | Zenodo 6324361 → `BeefCattle_Muzzle_database.zip` (MD5 f2b19d9b…), members `cattle_0600_DSCF3910/3911/3913.jpg`, `cattle_0600_DJI_0141.jpg` |
 | `muzzle_newanimal_query.jpg` | Muzzle database, `cattle_0300` (test identity, not enrolled in the demo) | same zip, first file of `cattle_0300` |
 | `bcs_test_*.jpg` | Ruchay BCS dataset, frames of **test** animals | `python ml/bcs/sample_frames.py` then pick rows of animals listed under `test` in `animal_split.json` |
-| `neg_*.mp4` (too short, rotated, two cows side by side, truncated file, cow leaving frame) | Derived from the UBC videos with ffmpeg | commands in `docs/submission/EVIDENCE.md` |
+| `neg_*.mp4` (too short, rotated, two cows side by side, truncated file, cow leaving frame), `neg_muzzle_{dark,blur}.jpg`, `neg_side_frame.jpg` | Derived from the files above with ffmpeg / OpenCV | `ml/tools/make_e2e_media.sh` |
+
+All files above are rebuilt in one step by `ml/tools/make_e2e_media.sh <ubc dir> <muzzle zip> <bcs sample dir> ml/bcs/animal_split.json <out dir>`.
 
 The demo uses dataset photos uploaded through the phone UI. These are **not phone field captures**. No field test
 with a physical phone and live animals has been done (see LIMITATIONS.md).

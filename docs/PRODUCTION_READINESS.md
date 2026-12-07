@@ -8,6 +8,9 @@ Owners: *Eng* = development team · *Op* = operating organisation · *Counsel* =
 Baseline at the start of this pass (2026-11-27, branch `completion-pass-review-fixes`, HEAD `033b79d`, clean
 tree): backend 65 passed (SQLite); vitest 12 passed; Docker, PostgreSQL and Redis not running.
 
+## Release classification update (2026-12-08, branch `models-v1`)
+Model release v1 adds trained lameness, muzzle, view-gate and BCS models behind quality gates. **Classification unchanged: engineering-complete, not pilot-ready, not production-ready.** The models are evaluated on public datasets only. Muzzle matching is not used in any insurance decision.
+
 ## Release classification (2026-12-07, branch `engineering-completion`)
 **Engineering-complete for the scoped workflows 1–10. Not pilot-ready. Not production-ready.**
 
@@ -140,6 +143,8 @@ penetration test. The pilot gate in PILOT_VALIDATION.md sections A–F is unchan
 | Requirement | Status | Evidence | Owner |
 |---|---|---|---|
 | Browser walkthrough farmer + staff | partial | Built-in browser 2026-11-27: Tamil settings/privacy notice, request submission, staff privacy screen; Playwright covers farmer journey, account, privacy, erasure, insurer review + flag + decision, audit verify, job re-queue, negative authz (8/8 on the container stack). Not manually walked: vet and co-op screens this pass | Eng |
+| Model flows end to end with real media (lameness, muzzle, BCS, insurer) | verified (emulation) | Playwright 13/13 on 2026-12-08 incl. `model-flows.spec.ts` through API + worker + sandboxed ONNX; docs/submission/EVIDENCE.md | Eng |
+| Model outputs validated by a vet on local animals | blocked | no field data; models trained/evaluated on public datasets only (ml/*/MODEL_CARD.md) | Vet |
 | Browser e2e for every role on the integrated code | verified (emulation) | Playwright 9/9 on 2026-12-07 incl. `staff-roles.spec.ts` (vet write scope, co-op, insurer request-evidence + decision, revocation) | Eng |
 | Physical phones and weak networks | blocked | procedure written, **not executed** (no devices): docs/FIELD_TEST_PROCEDURE.md | Op/Eng |
 | Accessibility audit with screen readers; mobile layouts on devices | blocked | needs devices/testers | Eng/Op |

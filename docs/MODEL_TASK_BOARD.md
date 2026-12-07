@@ -49,3 +49,10 @@ Implementation partner: Codex (one git worktree per package under `../maaducare-
 
 ## Status log
 - 2026-12-07: research done; contract + plumbing committed (`2cc82ad`); board created; M and U started.
+- 2026-12-08: L, M, U, T, I done. Each was verified by the lead, independently of the author's report:
+  - Reran tests on both databases.
+  - Ran the real-media journeys through the worker.
+  - Checked the registry hashes with `models-verify`.
+- Defects found in Codex packages during review: the cross-farm enrolment duplicate check; below-threshold candidates; unoffered-candidate decisions; result polling.
+- Package T's tests could not be committed from its sandbox, so the lead committed them.
+- Kaggle: not run (owner step above).
