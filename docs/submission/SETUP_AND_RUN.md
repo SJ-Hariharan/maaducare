@@ -30,8 +30,8 @@ cd ../frontend && npm ci && npm run dev -- --host 127.0.0.1 --port 5173
 Open http://127.0.0.1:5173.
 - **Farmer:** register, add a farm and an animal, then go to Record. Choose "Walking video (lameness)", "Muzzle
   photo" (Enrol / Find a match) or "Body condition photo".
-- **Vet / insurer:** sign in with a demo staff account printed by `seed-demo`. The password is printed there; it is
-  for the disposable demo database only.
+- **Vet / insurer:** sign in with a demo staff account printed by `seed-demo`. The password is printed once there.
+  It is `MC_DEMO_PASSWORD` if set, otherwise random, and is for the disposable demo database only.
 
 ## 4. Sample media
 Build the real cattle media used by the demo with `ml/tools/make_e2e_media.sh` (see `SAMPLE_MEDIA.md`). The files
@@ -43,6 +43,6 @@ cd backend && .venv/bin/python -m pytest                                        
 MC_TEST_DATABASE_URL=postgresql+psycopg://USER@127.0.0.1:5433/maaducare_test .venv/bin/python -m pytest   # dedicated test DB only
 cd ../frontend && npx tsc -b && npm test && npm run build
 # Full stack (API + worker + web running against a disposable database, models installed):
-MC_E2E_MEDIA_DIR=/path/to/e2e_media npx playwright test            # E2E_VIDEO=1 records videos
+MC_DEMO_PASSWORD=<the seed-demo password> MC_E2E_MEDIA_DIR=/path/to/e2e_media npx playwright test            # E2E_VIDEO=1 records videos
 ```
 Without `MC_E2E_MEDIA_DIR`, the four model journeys are reported as **skipped**, never passed.

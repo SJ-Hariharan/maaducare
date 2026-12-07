@@ -46,7 +46,7 @@ Stack:
 Launch configurations: `maaducare-e2e-api`, `-worker`, `-web`. Media are rebuilt with `ml/tools/make_e2e_media.sh`
 (SAMPLE_MEDIA.md).
 ```bash
-cd frontend && MC_E2E_MEDIA_DIR=../../maaducare-data/e2e_media E2E_VIDEO=1 npx playwright test
+cd frontend && MC_DEMO_PASSWORD=<seed-demo password> MC_E2E_MEDIA_DIR=../../maaducare-data/e2e_media E2E_VIDEO=1 npx playwright test
 ```
 Result: **13/13 passed** (Pixel 7 emulation, 2.5 min). This is browser emulation, not a phone field test. Without
 `MC_E2E_MEDIA_DIR` the four model journeys are skipped; they are not reported as passed.
@@ -70,6 +70,7 @@ Recordings: `maaducare-submission/demo/journey-{1..4}.webm`. They show CC BY 4.0
 - A blurred muzzle photo passed quality at sharpness 1.25. It was recalibrated to 12.0 on ≥600 px photos, and a 480 px minimum side was added.
 - Migration timestamps were nullable, unlike the models.
 - The case report printed raw dicts and nested BCS checks.
+- The package scan found a hard-coded demo password in `app/cli.py` and `docs/DEMO_GUIDE.md`. `seed-demo` now uses `MC_DEMO_PASSWORD` or a random password printed once, and the e2e specs read it from the environment. Rechecked: backend 174/174 (SQLite), Playwright 13/13, seed-demo on a throwaway PostgreSQL database.
 
 ## 6. Model evaluation (details in each model card)
 | Model | Holdout | Result |

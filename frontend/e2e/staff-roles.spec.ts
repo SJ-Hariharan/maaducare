@@ -1,6 +1,6 @@
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test'
 
-const DEMO_PASS = 'demo-pass-2026'
+const DEMO_PASS = process.env.MC_DEMO_PASSWORD ?? ''  // the password given to seed-demo on the disposable stack
 const STAFF = { vet: '9000000002', insurer: '9000000003', coop: '9000000004' }
 // Unique across parallel workers (Date.now() alone collides within one millisecond).
 const phone = () => '95' + String(Math.floor(Math.random() * 1e8)).padStart(8, '0')

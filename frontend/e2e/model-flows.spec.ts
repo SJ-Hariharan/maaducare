@@ -10,7 +10,7 @@ import { expect, test, type APIRequestContext, type Locator, type Page } from '@
 const DIR = process.env.MC_E2E_MEDIA_DIR
 const media = (f: string) => path.join(DIR ?? '', f)
 const STAFF = { vet: '9000000002', insurer: '9000000003' }
-const PASS = 'demo-pass-2026'
+const PASS = process.env.MC_DEMO_PASSWORD ?? ''  // the password given to seed-demo on the disposable stack
 const phone = () => '96' + String(Math.floor(Math.random() * 1e8)).padStart(8, '0')
 type Farmer = { h: Record<string, string>; token: string; farm: { id: string }; userId: string }
 

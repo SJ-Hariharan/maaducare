@@ -1,7 +1,7 @@
 # Demonstration guide (~15 minutes)
 
 All demo accounts are created by `python -m app.cli seed-demo`, are flagged `is_demo`, and the demo farm is named "(DEMO)".
-Password for every demo account: `demo-pass-2026` (demo only — never reuse).
+Every demo account gets the same password. `seed-demo` prints it once: it is `MC_DEMO_PASSWORD` if that is set, or a new random value. No password is published in the code or the docs. Use it for demos only and never reuse it.
 
 | Role | Phone |
 |---|---|

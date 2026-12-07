@@ -2,8 +2,8 @@
  * Staff case review, evidence flags, audit verification, job re-queue, privacy requests/erasure and
  * negative authorisation — through the real UI and API.
  *
- * Needs a DISPOSABLE instance with `python -m app.cli seed-demo` applied (labelled demo accounts, published
- * demo password). It creates accounts, cases and an erasure. Synthetic media only.
+ * Needs a DISPOSABLE instance with `python -m app.cli seed-demo` applied (labelled demo accounts) and
+ * MC_DEMO_PASSWORD set to the password seed-demo used. It creates accounts, cases and an erasure. Synthetic media only.
  */
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test'
 import { readFileSync } from 'node:fs'
@@ -11,7 +11,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const VIDEO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../backend/tests/fixtures/chrome_mediarecorder_canvas.webm')
-const DEMO_PASS = 'demo-pass-2026'
+const DEMO_PASS = process.env.MC_DEMO_PASSWORD ?? ''  // the password given to seed-demo on the disposable stack
 const ADMIN = '9000000005'
 const INSURER = '9000000003'
 const VET = '9000000002'
