@@ -52,7 +52,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [logout, setLang])
 
   useEffect(() => {
-    setUnauthorizedHandler(logout)
+    // A 401 on a signed-in request means the session expired or was revoked: remember it so the sign-in page can
+    // say so and send the person back to the page they were on (drafts stay on the phone).
+    setUnauthorizedHandler(() => { sessionStorage.setItem('mc.session_expired', '1'); logout() })
     void refresh()
   }, [logout, refresh])
 

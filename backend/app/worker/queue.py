@@ -100,12 +100,19 @@ def sweep_stale(db: Session, queued_grace_s: int = 120) -> list[uuid.UUID]:
         )
     ).scalars().all()
     for job in stuck:
+        rec = db.get(RecordingSession, job.recording_id)
         job.status = JobStatus.failed
         job.last_error = "worker stopped responding (timeout); re-queued by sweeper"
         job.finished_at = now
-        db.flush()
-        new = enqueue_recording(db, db.get(RecordingSession, job.recording_id))
-        requeued.append(new.id)
+        if job.attempts >= job.max_attempts:
+            rec.status = RecordingStatus.FAILED
+            rec.status_detail = "processing_error_after_retries"
+            rec.completed_at = now
+            db.commit()
+        else:
+            db.flush()
+            new = enqueue_recording(db, rec)
+            requeued.append(new.id)
     lost_retries = db.execute(
         sa.select(ProcessingJob).where(
             ProcessingJob.status == JobStatus.retryable,

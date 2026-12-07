@@ -103,3 +103,30 @@ def test_login_rate_limit(client, make_farmer):
     codes = [client.post("/api/v1/auth/login", json={"phone": f["phone"], "password": "wrong-pass"}).status_code
              for _ in range(10)]
     assert codes[:8] == [401] * 8 and codes[-1] == 429
+
+
+def test_concurrent_duplicate_registration_is_409_not_500(client, monkeypatch):
+    """Two registrations for one phone can both pass the existence check; the unique index must give a 409."""
+    from sqlalchemy.orm import Session as OrmSession
+
+    from tests.conftest import _phone
+
+    phone = _phone()
+    body = {"phone": phone, "full_name": "Race One", "password": "secret-pass-1", "consent_data_storage": True}
+    assert client.post("/api/v1/auth/register", json=body).status_code == 201
+
+    real_execute = OrmSession.execute
+
+    class _NoRow:
+        def first(self):
+            return None
+
+    def blind_phone_check(self, stmt, *a, **kw):  # the second request "loses" the race: its check sees no row
+        if getattr(stmt, "is_select", False) and "users.phone" in str(stmt):
+            return _NoRow()
+        return real_execute(self, stmt, *a, **kw)
+
+    monkeypatch.setattr(OrmSession, "execute", blind_phone_check)
+    r = client.post("/api/v1/auth/register", json={**body, "full_name": "Race Two"})
+    assert r.status_code == 409, r.text
+    assert r.json()["detail"] == "phone_already_registered"

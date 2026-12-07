@@ -14,6 +14,7 @@ import uuid
 from datetime import datetime, timezone
 
 import sqlalchemy as sa
+from sqlalchemy.exc import IntegrityError
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy.orm import Session
 
@@ -22,6 +23,7 @@ from app.core import audit
 from app.core.config import get_settings
 from app.core.db import get_db
 from app.core.deps import accessible_farm_ids_query, can_access_farm, get_animal_or_404, get_current_user
+from app.core import ratelimit
 from app.core.storage import get_storage
 from app.models import (
     Animal,
@@ -30,6 +32,7 @@ from app.models import (
     HealthObservation,
     InsuranceCase,
     MediaAsset,
+    ProcessingJob,
     RecordingSession,
     User,
 )
@@ -40,6 +43,7 @@ from app.models.enums import (
     EvidenceRole,
     MediaKind,
     RecordingStatus,
+    RecordingPurpose,
     Role,
     UploadStatus,
 )
@@ -66,6 +70,13 @@ def _get_recording(db: Session, user: User, rec_id: uuid.UUID, scope: str = "med
     rec = db.get(RecordingSession, rec_id)
     if rec is None or not can_access_farm(db, user, db.get(Farm, rec.farm_id), scope):  # type: ignore[arg-type]
         raise HTTPException(404, "recording_not_found")
+    # Insurers review evidence attached to insurance cases. A general media grant must not expose
+    # health-purpose recordings or recordings from cases outside the insurance grant.
+    if user.role == Role.insurer and (
+        rec.purpose.value != "insurance" or rec.insurance_case_id is None
+        or not can_access_farm(db, user, db.get(Farm, rec.farm_id), "insurance")  # type: ignore[arg-type]
+    ):
+        raise HTTPException(404, "recording_not_found")
     return rec
 
 
@@ -90,6 +101,11 @@ def recording_out(db: Session, rec: RecordingSession, user: User) -> RecordingOu
     out.results = [ResultOut.model_validate(r) for r in rec.results
                    if r.processing_job_id in (latest_job, None)]
     out.jobs = [JobOut.model_validate(j) for j in rec.jobs]
+    latest = rec.jobs[-1] if rec.jobs else None
+    out.retry_allowed = bool(user.role == Role.farmer and rec.created_by_id == user.id
+                             and rec.status == RecordingStatus.FAILED
+                             and rec.status_detail == "processing_error_after_retries"
+                             and latest and latest.status == "failed")
     animal = db.get(Animal, rec.animal_id)
     out.animal_name = animal.name or animal.local_id
     if rec.observation_id and can_access_farm(db, user, db.get(Farm, rec.farm_id), "health"):
@@ -145,6 +161,9 @@ def list_recordings(animal_id: uuid.UUID | None = None, status: RecordingStatus 
                     limit: int = Query(50, ge=1, le=200), user: User = Depends(get_current_user),
                     db: Session = Depends(get_db)):
     q = sa.select(RecordingSession).where(RecordingSession.farm_id.in_(accessible_farm_ids_query(user, "media")))
+    if user.role == Role.insurer:
+        q = q.where(RecordingSession.purpose == RecordingPurpose.insurance, RecordingSession.insurance_case_id.is_not(None),
+                    RecordingSession.farm_id.in_(accessible_farm_ids_query(user, "insurance")))
     if animal_id:
         q = q.where(RecordingSession.animal_id == animal_id)
     if status:
@@ -167,6 +186,14 @@ def create_media_slot(rec_id: uuid.UUID, body: MediaSlotIn, user: User = Depends
         raise HTTPException(404, "recording_not_found")
     if rec.status not in EDITABLE:
         raise HTTPException(409, "recording_already_submitted")
+    if body.client_file_ref is not None:
+        existing = db.execute(sa.select(MediaAsset).where(
+            MediaAsset.recording_id == rec.id, MediaAsset.client_file_ref == body.client_file_ref)).scalar_one_or_none()
+        if existing:
+            if (existing.kind != body.kind or existing.declared_mime != body.mime_type.split(";")[0].strip().lower()
+                    or existing.declared_size != body.size_bytes):
+                raise HTTPException(409, "client_file_ref_reused_for_different_media")
+            return media_out(existing, user)
     if len([m for m in rec.media if m.deleted_at is None]) >= 8:
         raise HTTPException(422, "too_many_files")
     open_slots = db.execute(sa.select(sa.func.count(MediaAsset.id)).where(
@@ -188,7 +215,8 @@ def create_media_slot(rec_id: uuid.UUID, body: MediaSlotIn, user: User = Depends
     asset_id = uuid.uuid4()
     keep_location = body.latitude is not None and has_consent(db, user.id, ConsentPurpose.location)
     asset = MediaAsset(
-        id=asset_id, farm_id=rec.farm_id, animal_id=rec.animal_id, recording_id=rec.id, uploaded_by_id=user.id,
+        id=asset_id, farm_id=rec.farm_id, animal_id=rec.animal_id, recording_id=rec.id,
+        client_file_ref=body.client_file_ref, uploaded_by_id=user.id,
         kind=body.kind, declared_mime=mime, original_filename=(body.filename or "")[:200] or None,
         storage_key=f"objects/{datetime.now(timezone.utc):%Y/%m}/{asset_id}", declared_size=body.size_bytes,
         client_captured_at=body.captured_at, capture_source=body.capture_source,
@@ -198,7 +226,19 @@ def create_media_slot(rec_id: uuid.UUID, body: MediaSlotIn, user: User = Depends
         longitude=round(body.longitude, 3) if keep_location and body.longitude is not None else None,
     )
     db.add(asset)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        if body.client_file_ref is None:
+            raise
+        existing = db.execute(sa.select(MediaAsset).where(
+            MediaAsset.recording_id == rec.id, MediaAsset.client_file_ref == body.client_file_ref)).scalar_one_or_none()
+        if existing is None:
+            raise
+        if (existing.kind != body.kind or existing.declared_mime != mime or existing.declared_size != body.size_bytes):
+            raise HTTPException(409, "client_file_ref_reused_for_different_media")
+        return media_out(existing, user)
     db.refresh(asset)
     return media_out(asset, user)
 
@@ -226,6 +266,9 @@ async def upload_chunk(asset_id: uuid.UUID, request: Request, offset: int = Quer
         received = storage.append_part(str(asset.id), offset, data)
     except ValueError:
         raise HTTPException(409, f"offset_mismatch:{storage.part_size(str(asset.id))}")
+    except Exception:
+        db.rollback()
+        raise HTTPException(503, "storage_unavailable_retry")
     asset.bytes_received = received
     asset.upload_status = UploadStatus.uploading
     rec = db.get(RecordingSession, asset.recording_id)
@@ -247,7 +290,11 @@ def upload_status(asset_id: uuid.UUID, user: User = Depends(get_current_user), d
 def _reject(db: Session, asset: MediaAsset, reason: str, status_code: int = 422):
     asset.upload_status = UploadStatus.rejected
     asset.rejection_reason = reason
-    get_storage().discard_part(str(asset.id))
+    try:
+        get_storage().discard_part(str(asset.id))
+    except Exception:
+        db.rollback()
+        raise HTTPException(503, "storage_unavailable_retry")
     db.commit()
     raise HTTPException(status_code, reason)
 
@@ -275,16 +322,29 @@ def complete_upload(asset_id: uuid.UUID, user: User = Depends(get_current_user),
     if asset.upload_status == UploadStatus.rejected:
         raise HTTPException(409, "upload_rejected")
     storage = get_storage()
-    if storage.part_size(str(asset.id)) == 0 and storage.exists(asset.storage_key):
+    try:
+        part_size = storage.part_size(str(asset.id))
+        object_exists = storage.exists(asset.storage_key)
+    except Exception:
+        raise HTTPException(503, "storage_unavailable_retry")
+    if part_size == 0 and object_exists:
         # A previous /complete wrote the object but its DB commit failed: finish that attempt.
-        asset.sha256, asset.bytes_received = _object_sha256(storage, asset.storage_key)
+        try:
+            asset.sha256, asset.bytes_received = _object_sha256(storage, asset.storage_key)
+        except Exception:
+            db.rollback()
+            raise HTTPException(503, "storage_unavailable_retry")
         asset.upload_status, asset.stored_at = UploadStatus.stored, datetime.now(timezone.utc)
         db.commit()
         return media_out(asset, user)
-    size = storage.part_size(str(asset.id))
+    size = part_size
     if size != asset.declared_size:
         raise HTTPException(409, f"incomplete_upload:{size}/{asset.declared_size}")
-    detected = mediasvc.sniff(storage.read_part_head(str(asset.id), 64))  # byte-prefix comparison only
+    try:
+        detected = mediasvc.sniff(storage.read_part_head(str(asset.id), 64))  # byte-prefix comparison only
+    except Exception:
+        db.rollback()
+        raise HTTPException(503, "storage_unavailable_retry")
     if detected is None:
         _reject(db, asset, "unrecognised_file_type")
     if detected == "image/heic":
@@ -294,7 +354,30 @@ def complete_upload(asset_id: uuid.UUID, user: User = Depends(get_current_user),
     if asset.kind == MediaKind.image and detected not in mediasvc.ALLOWED_IMAGE:
         _reject(db, asset, "content_is_not_a_supported_image")
     asset.detected_mime = detected
-    asset.sha256, stored_size = storage.finalize(str(asset.id), asset.storage_key, detected)
+    try:
+        asset.sha256, stored_size = storage.finalize(str(asset.id), asset.storage_key, detected)
+    except Exception:
+        db.rollback()
+        raise HTTPException(503, "storage_unavailable_retry")
+    duplicate = db.execute(sa.select(MediaAsset.id).where(
+        MediaAsset.recording_id == asset.recording_id, MediaAsset.id != asset.id,
+        MediaAsset.sha256 == asset.sha256, MediaAsset.deleted_at.is_(None),
+        MediaAsset.upload_status == UploadStatus.stored)).first()
+    if duplicate:
+        # Do not retain duplicate evidence within the same recording.
+        try:
+            storage.delete(asset.storage_key)
+        except Exception:
+            asset.upload_status = UploadStatus.rejected
+            asset.rejection_reason = "duplicate_in_recording"
+            asset.deleted_at = datetime.now(timezone.utc)
+            db.commit()
+            raise HTTPException(503, "storage_unavailable_retry")
+        asset.upload_status = UploadStatus.rejected
+        asset.rejection_reason = "duplicate_in_recording"
+        asset.bytes_received = stored_size
+        db.commit()
+        raise HTTPException(422, "duplicate_in_recording")
     asset.bytes_received = stored_size
     asset.upload_status = UploadStatus.stored
     asset.stored_at = datetime.now(timezone.utc)
@@ -302,6 +385,28 @@ def complete_upload(asset_id: uuid.UUID, user: User = Depends(get_current_user),
                  farm_id=asset.farm_id, details={"sha256": asset.sha256, "bytes": stored_size, "mime": detected})
     db.commit()
     return media_out(asset, user)
+
+
+@router.post("/recordings/{rec_id}/retry", response_model=RecordingOut)
+def retry_recording(rec_id: uuid.UUID, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    rec = _get_recording(db, user, rec_id)
+    if user.role != Role.farmer or rec.created_by_id != user.id:
+        raise HTTPException(404, "recording_not_found")
+    if rec.status != RecordingStatus.FAILED or rec.status_detail != "processing_error_after_retries":
+        raise HTTPException(409, "recording_not_retryable")
+    key = f"recording_retry:{user.id}"
+    if ratelimit.is_limited(key, 5, 3600):
+        raise HTTPException(429, "retry_rate_limited")
+    ratelimit.hit(key, 3600)
+    latest = db.execute(sa.select(ProcessingJob).where(ProcessingJob.recording_id == rec.id)
+                        .order_by(ProcessingJob.created_at.desc())).scalars().first()
+    if latest is None or latest.status != "failed":
+        raise HTTPException(409, "recording_not_retryable")
+    audit.record(db, action="recording.retry", entity_type="recording", entity_id=rec.id, actor=user,
+                 farm_id=rec.farm_id, details={"previous_job_id": str(latest.id)})
+    enqueue_recording(db, rec)
+    db.refresh(rec)
+    return recording_out(db, rec, user)
 
 
 @router.post("/recordings/{rec_id}/submit", response_model=RecordingOut)

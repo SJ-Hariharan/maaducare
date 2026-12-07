@@ -188,7 +188,8 @@ def verify_identifier(animal_id: uuid.UUID, ident_id: uuid.UUID, verified: bool 
 
 @router.get("/animals/{animal_id}/policies", response_model=list[PolicyOut])
 def list_policies(animal_id: uuid.UUID, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    a = get_animal_or_404(db, user, animal_id, "profile")
+    # Policies are insurance data, not part of the general animal profile.
+    a = get_animal_or_404(db, user, animal_id, "insurance")
     return db.execute(sa.select(InsurancePolicy).where(InsurancePolicy.animal_id == a.id)).scalars().all()
 
 

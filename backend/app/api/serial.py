@@ -40,13 +40,16 @@ def animal_out(db: Session, animal: Animal, user: User, include_health: bool = T
             sa.select(TriageAssessment.level).where(TriageAssessment.animal_id == animal.id)
             .order_by(TriageAssessment.created_at.desc()).limit(1)
         ).scalar()
-    out.open_flag_count = db.execute(
-        sa.select(sa.func.count(EvidenceFlag.id)).where(EvidenceFlag.animal_id == animal.id,
-                                                        EvidenceFlag.status == FlagStatus.open)
-    ).scalar() or 0
     from app.core.deps import can_access_farm  # local import: deps imports models only
 
     farm = db.get(Farm, animal.farm_id)
+    # Evidence flags are insurance-review data: the owner and insurance-scoped reviewers see the count; a vet or
+    # co-op with only profile/health access does not learn that the animal has open flags.
+    if bool(farm) and (user.role == Role.farmer or can_access_farm(db, user, farm, "insurance")):
+        out.open_flag_count = db.execute(
+            sa.select(sa.func.count(EvidenceFlag.id)).where(EvidenceFlag.animal_id == animal.id,
+                                                            EvidenceFlag.status == FlagStatus.open)
+        ).scalar() or 0
     out.viewer_can_add_health = bool(farm) and can_access_farm(
         db, user, farm, "write" if user.role == Role.farmer else "health_write")
     return out
