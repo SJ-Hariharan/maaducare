@@ -1,5 +1,16 @@
 const TOKEN_KEY = 'mc.token'
 
+import type { CorrectionIn, CorrectionOut, IdentityDecisionIn, IdentityQueryOut, ModelRunOut, MuzzleTemplatesOut } from './types'
+
+export const getRecordingModelRuns = (id: string) => api<ModelRunOut[]>(`/recordings/${id}/model-runs`)
+export const getAnimalModelRuns = (id: string) => api<ModelRunOut[]>(`/animals/${id}/model-runs`)
+export const createModelCorrection = (id: string, value: number | string, note: string) =>
+  api<CorrectionOut>(`/model-runs/${id}/corrections`, { method: 'POST', body: { value, note } satisfies CorrectionIn })
+export const decideIdentityQuery = (id: string, decision: 'confirmed' | 'rejected' | 'undecided', note: string, candidate_animal_id?: string) =>
+  api<IdentityQueryOut>(`/identity-queries/${id}/decision`, { method: 'POST', body: { decision, note, candidate_animal_id } satisfies IdentityDecisionIn })
+export const getMuzzleTemplates = (id: string) => api<MuzzleTemplatesOut>(`/animals/${id}/muzzle-templates`)
+export const deleteMuzzleTemplate = (id: string) => api<void>(`/muzzle-templates/${id}`, { method: 'DELETE' })
+
 export class ApiError extends Error {
   constructor(public status: number, public code: string, public detail?: unknown) {
     super(code)

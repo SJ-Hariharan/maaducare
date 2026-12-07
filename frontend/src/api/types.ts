@@ -1,7 +1,28 @@
 // Mirrors backend/app/schemas/common.py — keep in sync (docs/API.md is the contract).
 export type Role = 'farmer' | 'vet' | 'insurer' | 'coop_admin' | 'platform_admin'
 export type Species = 'cattle' | 'buffalo'
-export type RecordingPurpose = 'mobility' | 'identity' | 'health' | 'insurance'
+export type RecordingPurpose = 'mobility' | 'identity' | 'health' | 'insurance' | 'body_condition'
+export type IdentityMode = 'enrol' | 'query'
+export interface RecordingCreate { animal_id: string; purpose: RecordingPurpose; identity_mode: IdentityMode | null; consent_storage: boolean; consent_research?: boolean; observation_id?: string | null; insurance_case_id?: string | null; client_ref?: string | null }
+export type IdentityDecision = 'undecided' | 'confirmed' | 'rejected'
+export interface CorrectionOut { id: string; run_id: string; reviewer_id: string; reviewer_name: string; value: number | string; note: string; created_at: string }
+export interface CorrectionIn { value: number | string; note: string }
+export interface IdentityDecisionIn { decision: 'confirmed' | 'rejected' | 'undecided'; candidate_animal_id?: string; note: string }
+export interface IdentityCandidate { animal_id: string; animal_label: string; farm_id: string; similarity: number; band: 'above_review_threshold' | 'below_threshold' | 'no_enrolment'; reference_media: { asset_id: string; thumb_url: string }[] }
+export interface IdentityQueryOut {
+  id: string; run_id: string; status: 'candidates' | 'no_enrolment' | 'duplicate_of_enrolled_image' | 'rejected_quality'
+  gallery_scope: { farm_ids_count: number; animals_count: number; templates_count: number }
+  thresholds: { accept: number; review: number }; candidates: IdentityCandidate[]
+  query_media: { asset_id: string; thumb_url: string }; decision: IdentityDecision; decision_by: string | null; decision_note: string | null; decided_at: string | null
+}
+export interface ModelRunOut {
+  id: string; recording_id: string; animal_id: string; media_asset_ids: string[]; task: 'lameness' | 'muzzle_embed' | 'bcs'
+  status: 'ok' | 'abstained' | 'not_run' | 'error'; model: { name: string; version: string; sha256: string } | null
+  quality: { decision: 'accepted' | 'rejected'; checks: { id: string; passed: boolean; value?: unknown; requirement?: string }[]; reason: string | null }
+  output: Record<string, any>; uncertainty: Record<string, any>; failure_reason: string | null
+  limitations: string[]; next_step: string; created_at: string; corrections: CorrectionOut[]; identity: IdentityQueryOut | null
+}
+export interface MuzzleTemplatesOut { count: number; items: { id: string; media_asset_id: string; thumb_url: string; quality_score: number; model_version: string; created_at: string }[] }
 export type RecordingStatus =
   | 'PENDING' | 'UPLOADING' | 'QUEUED' | 'PROCESSING' | 'COMPLETED' | 'FAILED' | 'RETRYABLE' | 'INCONCLUSIVE'
 export type TriageLevel = 'monitor' | 'contact_vet' | 'urgent'
@@ -102,6 +123,7 @@ export interface CaseDetail extends Case {
   flags: Flag[]; actions: ReviewAction[]
   checklist: { required_roles: string[]; missing_roles: string[]; consistency_notes: string[] }
   registration_media: Media[]; timeline: TimelineEvent[]
+  model_runs: ModelRunOut[]; identity_queries: IdentityQueryOut[]
 }
 export interface Alert {
   id: string; species_group: string; current_thi: number; current_level: RiskLevel; peak_thi: number

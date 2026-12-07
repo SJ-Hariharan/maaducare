@@ -1,6 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query'
 import clsx from 'clsx'
-import { Camera, Footprints, HeartPulse, ImagePlus, ScanFace, ShieldCheck, Trash2, Upload } from 'lucide-react'
+import { Camera, Footprints, HeartPulse, ImagePlus, ScanFace, ShieldCheck, Trash2, Upload, Scale } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import type { ApiError } from '../../api/client'
@@ -19,6 +19,7 @@ import { AnimalRow, useAnimals } from './Animals'
 
 const PURPOSES: { id: RecordingPurpose; icon: typeof Camera; media: ('video' | 'image')[] }[] = [
   { id: 'mobility', icon: Footprints, media: ['video'] },
+  { id: 'body_condition', icon: Scale, media: ['image'] },
   { id: 'health', icon: HeartPulse, media: ['video', 'image'] },
   { id: 'identity', icon: ScanFace, media: ['image'] },
   { id: 'insurance', icon: ShieldCheck, media: ['image', 'video'] },
@@ -84,6 +85,7 @@ export function RecordPage() {
   const [progress, setProgress] = useState<SubmitProgress | null>(null)
   const [submitErr, setSubmitErr] = useState<unknown>(null)
   const [busy, setBusy] = useState(false)
+  const [identityMode, setIdentityMode] = useState<'enrol' | 'query'>('enrol')
   const draftRef = useRef<Draft | null>(null)
   const { user } = useAuth()
   const nativeVideo = useRef<HTMLInputElement>(null)
@@ -133,12 +135,13 @@ export function RecordPage() {
     setBusy(true)
     setSubmitErr(null)
     const d: Draft = draftRef.current ?? {
-      id: newDraftId(), userId: user?.id, animalId: animal.id, animalLabel: animal.name || animal.local_id, purpose, caseId,
+      id: newDraftId(), userId: user?.id, animalId: animal.id, animalLabel: animal.name || animal.local_id, purpose, identityMode, caseId,
       observation: obs, consentResearch, files, updatedAt: new Date().toISOString(),
     }
     draftRef.current = d
     try {
       d.files = files
+      d.identityMode = identityMode
       await drafts.save(d)
       const rec = await resumeNow(d.id, { onProgress: setProgress })
       qc.invalidateQueries({ queryKey: ['recordings'] })
@@ -204,6 +207,8 @@ export function RecordPage() {
         <h2 className="text-sm font-semibold text-muted">{t('record.howto')}</h2>
         <ol className="mt-1 list-decimal space-y-1 pl-5 text-sm">{guideKeys.map((k) => <li key={k}>{t(k)}</li>)}</ol>
         {purposeDef.id === 'mobility' && <MobilityDiagram />}
+        {(purposeDef.id === 'identity' || purposeDef.id === 'body_condition') && <CaptureGuideOverlay kind={purposeDef.id} />}
+        {purposeDef.id === 'identity' && <div className="mt-3 flex gap-2"><Button type="button" size="md" variant={identityMode === 'enrol' ? 'primary' : 'secondary'} onClick={() => setIdentityMode('enrol')}>{t('record.identity.enrol')}</Button><Button type="button" size="md" variant={identityMode === 'query' ? 'primary' : 'secondary'} onClick={() => setIdentityMode('query')}>{t('record.identity.query')}</Button></div>}
       </Card>
 
       {!busy && (
@@ -299,4 +304,14 @@ function MobilityDiagram() {
       <text x="16" y="84" fontSize="10" fill="#5d6b60">4–6 m</text>
     </svg>
   )
+}
+
+function CaptureGuideOverlay({ kind }: { kind: 'identity' | 'body_condition' }) {
+  const { t } = useI18n()
+  return <div className="mt-3 flex justify-center" aria-label={t(kind === 'identity' ? 'record.guide.identity.1' : 'record.guide.body_condition.1')}>
+    <svg viewBox="0 0 220 130" className="h-28 w-56 rounded-xl border-2 border-dashed border-leaf-700 bg-paper" role="img" aria-hidden="true">
+      {kind === 'identity' ? <><circle cx="110" cy="66" r="43" fill="none" stroke="#2f6b3a" strokeWidth="3"/><ellipse cx="94" cy="70" rx="6" ry="9" fill="#1c2b20"/><ellipse cx="126" cy="70" rx="6" ry="9" fill="#1c2b20"/><path d="M68 20h20M68 20v20M152 20h-20M152 20v20M68 112h20M68 112V92M152 112h-20M152 112V92" fill="none" stroke="#d99a1e" strokeWidth="3"/></>
+        : <><path d="M45 48 Q72 26 91 42 L110 58 L129 42 Q148 26 175 48 L163 96 Q145 110 110 111 Q75 110 57 96Z" fill="#d8ead8" stroke="#2f6b3a" strokeWidth="3"/><path d="M45 48L28 34M175 48l17-14M110 58v45" fill="none" stroke="#1c2b20" strokeWidth="3"/><path d="M26 22h168" stroke="#d99a1e" strokeWidth="3" strokeDasharray="5 4"/></>}
+    </svg>
+  </div>
 }
