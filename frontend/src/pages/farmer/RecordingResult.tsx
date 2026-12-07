@@ -112,14 +112,15 @@ export function RecordingResultPage() {
   const { id = '' } = useParams()
   const { t, lang } = useI18n()
   const { data: rec, isLoading, error, refetch } = useRecording(id)
+  // Hooks must run on every render, before the loading/error early returns below.
+  const [retrying, setRetrying] = useState(false)
+  const [retryError, setRetryError] = useState('')
   if (isLoading) return <Spinner />
   if (error || !rec) return <ErrorNotice error={error} onRetry={refetch} />
   const active = ACTIVE_STATES.includes(rec.status)
   const results = [...rec.results].sort((a, b) => ORDER.indexOf(a.module) - ORDER.indexOf(b.module))
   const triage = rec.observation?.triage
   const lastJob = rec.jobs[rec.jobs.length - 1]
-  const [retrying, setRetrying] = useState(false)
-  const [retryError, setRetryError] = useState('')
   const retryProcessing = async () => {
     setRetrying(true); setRetryError('')
     try { await retryRecordingProcessing(rec.id); await refetch() }

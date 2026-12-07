@@ -74,6 +74,9 @@ export default function App() {
         <Route path="/notifications" element={<NotificationsPage />} />
         <Route path="/more" element={<MorePage />} />
         <Route path="/settings" element={<SettingsPage />} />
+        {/* Signing in re-renders this tree while the address is still /register; send a new farmer to farm setup
+            deterministically instead of racing RegisterPage's own navigation against the catch-all below. */}
+        <Route path="/register" element={<Navigate to="/farms/new?first=1" replace />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>
     </Routes>
