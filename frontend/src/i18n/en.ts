@@ -506,6 +506,12 @@ export const en = {
   'home.uploading': 'Uploading: {pct}%',
   // lead: session expiry
   'auth.session_expired': 'Your session ended. Sign in again to continue where you were. Unsent recordings are still saved on this phone.',
+  // package D
+  'staff.no_longer_shared': 'This information is no longer shared with your organisation, or your role cannot view it.',
+  'staff.pagination': 'List pages', 'staff.page_previous': 'Previous', 'staff.page_next': 'Next', 'staff.page_number': 'Page {n}',
+  'staff.empty_recordings': 'No recordings are available for this shared record.', 'staff.empty_evidence': 'No evidence has been attached to this case yet.',
+  'staff.empty_history': 'No history is available for this animal.', 'staff.empty_audit': 'No audit events are available.',
+  'staff.empty_animals': 'No animals are available on this shared farm.',
 } as const
 
 export type MsgKey = keyof typeof en

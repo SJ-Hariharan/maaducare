@@ -43,6 +43,7 @@ from app.models.enums import (
     EvidenceRole,
     MediaKind,
     RecordingStatus,
+    RecordingPurpose,
     Role,
     UploadStatus,
 )
@@ -68,6 +69,13 @@ MAX_OPEN_SLOTS_PER_USER = 20  # stale partial uploads are purged by the worker s
 def _get_recording(db: Session, user: User, rec_id: uuid.UUID, scope: str = "media") -> RecordingSession:
     rec = db.get(RecordingSession, rec_id)
     if rec is None or not can_access_farm(db, user, db.get(Farm, rec.farm_id), scope):  # type: ignore[arg-type]
+        raise HTTPException(404, "recording_not_found")
+    # Insurers review evidence attached to insurance cases. A general media grant must not expose
+    # health-purpose recordings or recordings from cases outside the insurance grant.
+    if user.role == Role.insurer and (
+        rec.purpose.value != "insurance" or rec.insurance_case_id is None
+        or not can_access_farm(db, user, db.get(Farm, rec.farm_id), "insurance")  # type: ignore[arg-type]
+    ):
         raise HTTPException(404, "recording_not_found")
     return rec
 
@@ -153,6 +161,9 @@ def list_recordings(animal_id: uuid.UUID | None = None, status: RecordingStatus 
                     limit: int = Query(50, ge=1, le=200), user: User = Depends(get_current_user),
                     db: Session = Depends(get_db)):
     q = sa.select(RecordingSession).where(RecordingSession.farm_id.in_(accessible_farm_ids_query(user, "media")))
+    if user.role == Role.insurer:
+        q = q.where(RecordingSession.purpose == RecordingPurpose.insurance, RecordingSession.insurance_case_id.is_not(None),
+                    RecordingSession.farm_id.in_(accessible_farm_ids_query(user, "insurance")))
     if animal_id:
         q = q.where(RecordingSession.animal_id == animal_id)
     if status:

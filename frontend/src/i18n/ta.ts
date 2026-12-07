@@ -508,4 +508,10 @@ export const ta: Partial<Record<MsgKey, string>> = {
   'home.uploading': 'பதிவேற்றம்: {pct}%',
   // lead: session expiry (needs native-speaker review)
   'auth.session_expired': 'உங்கள் உள்நுழைவு முடிந்துவிட்டது. நீங்கள் இருந்த இடத்திலிருந்து தொடர மீண்டும் உள்நுழையவும். அனுப்பாத பதிவுகள் இந்த தொலைபேசியில் இன்னும் சேமிக்கப்பட்டுள்ளன.',
+  // package D
+  'staff.no_longer_shared': 'இந்தத் தகவலை உங்கள் நிறுவனம் இனி பகிரவில்லை, அல்லது உங்கள் பங்கிற்கு இதைப் பார்க்க அனுமதி இல்லை.',
+  'staff.pagination': 'பட்டியல் பக்கங்கள்', 'staff.page_previous': 'முந்தையது', 'staff.page_next': 'அடுத்தது', 'staff.page_number': 'பக்கம் {n}',
+  'staff.empty_recordings': 'பகிரப்பட்ட இந்தப் பதிவில் காணொளி அல்லது புகைப்படம் இல்லை.', 'staff.empty_evidence': 'இந்த வழக்கில் இன்னும் ஆதாரம் இணைக்கப்படவில்லை.',
+  'staff.empty_history': 'இந்தக் கால்நடைக்கு வரலாற்றுப் பதிவு இல்லை.', 'staff.empty_audit': 'தணிக்கை நிகழ்வுகள் எதுவும் இல்லை.',
+  'staff.empty_animals': 'பகிரப்பட்ட இந்தப் பண்ணையில் கால்நடைகள் இல்லை.',
 }

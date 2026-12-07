@@ -8,6 +8,7 @@ import { SectionTitle } from '../../components/Layout'
 import { Button, Card, Empty, ErrorNotice, Field, Input, Notice, PageHeader, Select, Spinner } from '../../components/ui'
 import { useI18n } from '../../i18n'
 import { fmtDate, fmtDateTime } from '../../lib/format'
+import { StaffPager } from './StaffPager'
 
 const STATUSES: PrivacyStatus[] = ['received', 'in_progress', 'waiting_for_requester', 'on_hold', 'completed', 'rejected']
 const SCOPES: LegalHoldScope[] = ['user', 'farm', 'animal', 'insurance_case']
@@ -127,16 +128,18 @@ function LegalHolds() {
 export function StaffPrivacy() {
   const { t } = useI18n()
   const [filter, setFilter] = useState<PrivacyStatus | ''>('')
+  const [offset, setOffset] = useState(0)
+  const limit = 100
   const list = useQuery({
-    queryKey: ['admin-privacy', filter],
-    queryFn: () => api<PrivacyRequestAdmin[]>(`/admin/privacy/requests${filter ? `?status=${filter}` : ''}`),
+    queryKey: ['admin-privacy', filter, offset],
+    queryFn: () => api<PrivacyRequestAdmin[]>(`/admin/privacy/requests?limit=${limit}&offset=${offset}${filter ? `&status=${filter}` : ''}`),
   })
   return (
     <div>
       <PageHeader title={t('staff.privacy')} />
       <Notice tone="info" className="mb-3">{t('staff.privacy.intro')}</Notice>
       <Field label={t('staff.privacy.filter')}>
-        <Select value={filter} onChange={(e) => setFilter(e.target.value as PrivacyStatus | '')}>
+        <Select value={filter} onChange={(e) => { setFilter(e.target.value as PrivacyStatus | ''); setOffset(0) }}>
           <option value="">{t('staff.privacy.all')}</option>
           {STATUSES.map((s) => <option key={s} value={s}>{t(`privacy.status.${s}`)}</option>)}
         </Select>
@@ -145,6 +148,7 @@ export function StaffPrivacy() {
       {list.error && <ErrorNotice error={list.error} />}
       {list.data?.length === 0 && <Empty icon={CheckCircle2}>{t('staff.privacy.none')}</Empty>}
       <div className={clsx('mt-3 space-y-2')}>{list.data?.map((r) => <RequestCard key={r.id} r={r} />)}</div>
+      <StaffPager offset={offset} limit={limit} count={list.data?.length ?? 0} onPage={setOffset} />
       <SectionTitle>{t('staff.holds')}</SectionTitle>
       <LegalHolds />
     </div>
