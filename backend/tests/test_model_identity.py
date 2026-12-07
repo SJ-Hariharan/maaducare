@@ -43,7 +43,8 @@ def test_query_ranks_allowed_candidates_and_reports_duplicate_image(client,make_
     query_rec=_mode_photo(client,farmer,query["id"],jpeg_a,"query",monkeypatch,embedding=(1,0))
     out=client.get(f"/api/v1/recordings/{query_rec}/model-runs",headers=farmer["headers"]).json()[0]
     candidates=out["identity"]["candidates"]
-    assert [c["animal_id"] for c in candidates]==[high["id"],low["id"],below["id"]]
-    assert [c["band"] for c in candidates]==["above_review_threshold","above_review_threshold","below_threshold"]
+    # The below-threshold animal is not offered as a candidate.
+    assert [c["animal_id"] for c in candidates]==[high["id"],low["id"]]
+    assert [c["band"] for c in candidates]==["above_review_threshold","above_review_threshold"]
     assert out["identity"]["status"]=="duplicate_of_enrolled_image" # query bytes equal enrolled A1 image
     monkeypatch.setattr("app.ml_registry.entry",original_entry)

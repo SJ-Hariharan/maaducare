@@ -65,8 +65,10 @@ uncertainty too high). The farmer must get the specific `quality.reason` and a r
 - **Enrol:** store the embedding as a template of that animal (many per animal). Rejected-quality photos are never
   enrolled. The same image bytes (sha256) are never enrolled twice.
 - **Query:** rank enrolled templates in the requester's allowed gallery (farmer: own farms; staff: farms whose grant
-  covers the action). Return the top 5 animals with best similarity, reference image IDs and the threshold band:
-  `above_review_threshold` / `below_threshold` / `no_enrolment`. The system never asserts identity or ownership:
+  covers the action). Return up to 5 animals whose best similarity is at or above the review threshold, with
+  reference image IDs. If none reaches it, status is `no_match` (possibly a new or unenrolled animal), no candidate is
+  offered for confirmation, and only `gallery_scope.best_similarity` is recorded for transparency (changed
+  2026-12-07: a below-threshold nearest animal is not evidence of identity). The system never asserts identity or ownership:
   wording is "candidate for human review".
 - A query whose image sha256 equals an enrolled image is reported as `duplicate_of_enrolled_image`, not as a match.
 
@@ -106,7 +108,7 @@ responses are the existing signed URLs (`app/api/serial.py`), issued per request
   model output is never overwritten; the newest correction is shown as "vet-corrected" beside the model value.
 - `GET /animals/{animal_id}/muzzle-templates` → `{count, items: [{id, media_asset_id, thumb_url, quality_score,
   model_version, created_at}]}`; `DELETE /muzzle-templates/{id}` (farm owner or staff with write scope; audited).
-- `IdentityQueryOut`: `id, run_id, status (candidates|no_enrolment|duplicate_of_enrolled_image|rejected_quality),
+- `IdentityQueryOut`: `id, run_id, status (candidates|no_match|no_enrolment|duplicate_of_enrolled_image|rejected_quality),
   gallery_scope {farm_ids_count, animals_count, templates_count}, thresholds {accept, review}, candidates:
   [{animal_id, animal_label, farm_id, similarity, band, reference_media: [{asset_id, thumb_url}]}],
   query_media {asset_id, thumb_url}, decision (undecided|confirmed|rejected), decision_by, decision_note,

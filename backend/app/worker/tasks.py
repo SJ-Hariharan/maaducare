@@ -290,14 +290,21 @@ def _identity_match(db, rec, asset, run, ver, result, output):
             scored[t.animal_id] = {"animal_id": str(t.animal_id), "animal_label": animal.name or animal.local_id,
                 "farm_id": str(farm.id), "similarity": sim, "band": band,
                 "reference_media": [{"asset_id": str(t.media_asset_id)}]}
-    candidates = sorted(scored.values(), key=lambda c: c["similarity"], reverse=True)[:5]
+    ranked = sorted(scored.values(), key=lambda c: c["similarity"], reverse=True)
+    # Only animals at or above the review threshold (set on development identities) are shown as candidates: a
+    # below-threshold "nearest" animal is not evidence of identity and must not be offered for confirmation.
+    review = thresholds.get("review")
+    candidates = [c for c in ranked if review is not None and c["similarity"] >= review][:5]
     for c in candidates:
-        c["band"] = "above_review_threshold" if c["similarity"] >= (thresholds.get("review") or 1) else "below_threshold"
+        c["band"] = "above_review_threshold"
+    if status == "candidates" and not candidates:
+        status = "no_match"
     qrow = db.execute(sa.select(IdentityQuery).where(IdentityQuery.run_id == run.id)).scalar_one_or_none()
     if not qrow:
         qrow = IdentityQuery(run_id=run.id, status=status, candidates=candidates,
             gallery_scope={"farm_ids_count": len(set(db.get(Animal, t.animal_id).farm_id for t in gallery)),
-                           "animals_count": len(scored), "templates_count": len(gallery)}, thresholds=thresholds, decision="undecided")
+                           "animals_count": len(scored), "templates_count": len(gallery),
+                           "best_similarity": round(ranked[0]["similarity"], 4) if ranked else None}, thresholds=thresholds, decision="undecided")
         db.add(qrow)
 
 

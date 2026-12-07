@@ -19,7 +19,7 @@ def next_step(run):
         key = "low" if score is not None and score < 2.75 else "high" if score is not None and score > 4 else "ok"
     else:
         iq = run._identity_query
-        key = "no_enrolment" if iq and iq.status == "no_enrolment" else "duplicate" if iq and iq.status == "duplicate_of_enrolled_image" else "candidates"
+        key = "no_enrolment" if iq and iq.status == "no_enrolment" else "no_match" if iq and iq.status == "no_match" else "duplicate" if iq and iq.status == "duplicate_of_enrolled_image" else "candidates"
     return f"next.{run.task if run.task != 'muzzle_embed' else 'identity'}.{key}"
 
 
