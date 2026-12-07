@@ -31,7 +31,8 @@ def entry(task: str) -> dict | None:
 
 
 def verify_files(model_dir: Path | None = None) -> dict[str, str]:
-    """task -> 'ok' | 'missing' | 'hash_mismatch' | 'disabled'. Used by `cli models-verify` and readiness."""
+    """task -> 'ok' | 'missing:<file>' | 'hash_mismatch:<file>' | 'disabled'. Checks the main file and every
+    ``extra_files`` entry. Used by `cli models-verify`."""
     from app.inference import sha256_file
 
     d = (model_dir or get_settings().model_dir)
@@ -40,6 +41,14 @@ def verify_files(model_dir: Path | None = None) -> dict[str, str]:
         if not e.get("enabled"):
             out[task] = "disabled"
             continue
-        p = d / e["file"]
-        out[task] = "missing" if not p.is_file() else ("ok" if sha256_file(p) == e["sha256"] else "hash_mismatch")
+        status = "ok"
+        for f in [e, *(e.get("extra_files") or {}).values()]:
+            p = d / f["file"]
+            if not p.is_file():
+                status = f"missing:{f['file']}"
+                break
+            if sha256_file(p) != f["sha256"]:
+                status = f"hash_mismatch:{f['file']}"
+                break
+        out[task] = status
     return out

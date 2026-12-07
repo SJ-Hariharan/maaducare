@@ -289,6 +289,20 @@ def revoke_sessions() -> None:
     print("sessions revoked" + (" and account deactivated" if deactivate else ""))
 
 
+def models_verify() -> None:
+    """Check every enabled model's files (main + extra) against the registry SHA-256. Exit 1 if any is not ok.
+    Usage: models-verify [--dir PATH]  (default MC_MODEL_DIR)."""
+    from pathlib import Path
+
+    from app.ml_registry import verify_files
+
+    a = _parse("models-verify", [(("--dir",), {"default": None})])
+    res = verify_files(Path(a.dir) if a.dir else None)
+    _json(res)
+    if any(v not in ("ok", "disabled") for v in res.values()):
+        sys.exit(1)
+
+
 def _parse(prog: str, spec: list[tuple]) -> "argparse.Namespace":
     import argparse
 
@@ -408,7 +422,8 @@ COMMANDS = {"seed-demo": seed_demo, "heat-sweep": heat_sweep, "sweep": sweep, "c
             "verify-restored": verify_restored, "backup-create": backup_create, "backup-verify": backup_verify,
             "backup-prune": backup_prune, "restore-test": restore_test_cmd, "restore-apply": restore_apply_cmd, "ledger-export": ledger_export, "reapply-erasures": reapply_erasures, "revoke-sessions": revoke_sessions,
             "generate-backup-key": generate_backup_key, "create-organisation": create_organisation,
-            "list-organisations": list_organisations, "create-staff": create_staff, "reset-password": reset_password}
+            "list-organisations": list_organisations, "create-staff": create_staff, "reset-password": reset_password,
+            "models-verify": models_verify}
 
 if __name__ == "__main__":
     cmd = sys.argv[1] if len(sys.argv) > 1 else ""
