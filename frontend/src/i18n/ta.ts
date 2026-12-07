@@ -583,6 +583,7 @@ export const ta: Partial<Record<MsgKey, string>> = {
   'quality.too_short': 'வீடியோ மிகக் குறுகியது.',
   'quality.too_dark': 'படம் அல்லது வீடியோ இருட்டாக உள்ளது.',
   'quality.blurry': 'படம் தெளிவில்லாமல் உள்ளது.',
+  'quality.low_resolution': 'படம் மிகச் சிறியது. திரைப்பிடிப்பு அல்லது சிறுபடம் அல்ல, கைபேசி கேமராவைப் பயன்படுத்தவும்.',
   'quality.no_animal': 'மாடு கண்டறியப்படவில்லை.',
   'quality.muzzle_not_centred': 'மூக்கு நடுவில் இல்லை.',
   'quality.not_rear_top_view': 'மாடு பின்னால் மற்றும் மேலிருந்து காட்டப்படவில்லை.',

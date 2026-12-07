@@ -1,0 +1,112 @@
+{
+ "seed": 42,
+ "preprocessing": "backend/app/inference/muzzle_embed.py (centre square crop 0.9, 224, view gate + quality checks)",
+ "rejected_by_quality": {
+  "calib": {},
+  "test": {}
+ },
+ "calib": {
+  "identities": 47,
+  "gallery_animals": 23,
+  "repeats": 30,
+  "rule": "review = 95th percentile, accept = 99th percentile of the best similarity of NEW-animal queries"
+ },
+ "thresholds": {
+  "review": 0.5303,
+  "accept": 0.748
+ },
+ "calib_check": {
+  "known_all": {
+   "n": 10600,
+   "rank1": 0.934811320754717,
+   "true_above_review": 0.8377358490566038,
+   "true_above_accept": 0.605188679245283,
+   "wrong_animal_above_review": 0.04188679245283019,
+   "wrong_animal_above_accept": 0.005754716981132076
+  },
+  "known_cross_burst": {
+   "n": 3134,
+   "rank1": 0.8363114231014678,
+   "true_above_review": 0.6091257179323548,
+   "true_above_accept": 0.2852584556477345,
+   "wrong_animal_above_review": 0.04116145500957243,
+   "wrong_animal_above_accept": 0.013401403956604978
+  },
+  "new_animal": {
+   "n": 13190,
+   "any_above_review": 0.05034116755117513,
+   "any_above_accept": 0.010386656557998484
+  }
+ },
+ "test": {
+  "gallery_10": {
+   "known_all": {
+    "n": 4915,
+    "rank1": 0.9220752797558495,
+    "true_above_review": 0.8496439471007121,
+    "true_above_accept": 0.47222787385554427,
+    "wrong_animal_above_review": 0.01627670396744659,
+    "wrong_animal_above_accept": 0.0
+   },
+   "known_cross_burst": {
+    "n": 1445,
+    "rank1": 0.7861591695501731,
+    "true_above_review": 0.6961937716262976,
+    "true_above_accept": 0.26920415224913496,
+    "wrong_animal_above_review": 0.023529411764705882,
+    "wrong_animal_above_accept": 0.0
+   },
+   "new_animal": {
+    "n": 38735,
+    "any_above_review": 0.03663353556215309,
+    "any_above_accept": 0.0007744933522653931
+   }
+  },
+  "gallery_20": {
+   "known_all": {
+    "n": 9980,
+    "rank1": 0.9291583166332665,
+    "true_above_review": 0.8784569138276553,
+    "true_above_accept": 0.5239478957915832,
+    "wrong_animal_above_review": 0.056312625250501,
+    "wrong_animal_above_accept": 0.0008016032064128256
+   },
+   "known_cross_burst": {
+    "n": 2942,
+    "rank1": 0.7997960571040109,
+    "true_above_review": 0.7324949014276003,
+    "true_above_accept": 0.3354860639021074,
+    "wrong_animal_above_review": 0.07104010876954453,
+    "wrong_animal_above_accept": 0.0020394289598912306
+   },
+   "new_animal": {
+    "n": 32770,
+    "any_above_review": 0.06743973146170278,
+    "any_above_accept": 0.0011595971925541654
+   }
+  },
+  "gallery_40": {
+   "known_all": {
+    "n": 18366,
+    "rank1": 0.920505281498421,
+    "true_above_review": 0.8747685941413481,
+    "true_above_accept": 0.5142110421430905,
+    "wrong_animal_above_review": 0.11423282151802243,
+    "wrong_animal_above_accept": 0.0028857671784819775
+   },
+   "known_cross_burst": {
+    "n": 4768,
+    "rank1": 0.7569211409395973,
+    "true_above_review": 0.7000838926174496,
+    "true_above_accept": 0.2703439597315436,
+    "wrong_animal_above_review": 0.1342281879194631,
+    "wrong_animal_above_accept": 0.007550335570469799
+   },
+   "new_animal": {
+    "n": 22584,
+    "any_above_review": 0.12367162592986185,
+    "any_above_accept": 0.0023467941905774
+   }
+  }
+ }
+}

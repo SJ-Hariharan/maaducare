@@ -13,6 +13,9 @@ import numpy as np
 from app.inference import imaging
 
 CROP_FRAC = 0.9
+# The blur threshold is calibrated on phone-resolution photos (ml/muzzle/blur_threshold.py); smaller inputs (e.g.
+# screenshots or thumbnails) cannot be judged for focus and are refused.
+MIN_SIDE_PX = 480
 
 
 def run(*, input_path: Path, kind: str, model_path: Path, model_dir: Path, entry: dict, **_) -> dict:
@@ -23,6 +26,10 @@ def run(*, input_path: Path, kind: str, model_path: Path, model_dir: Path, entry
     if img is None:
         return {"status": "abstained", "output": None, "uncertainty": None,
                 "quality": {"decision": "rejected", "checks": [], "reason": "corrupt_media"}}
+    if min(img.shape[:2]) < MIN_SIDE_PX:
+        return {"status": "abstained", "output": None, "uncertainty": None,
+                "quality": {"decision": "rejected", "reason": "low_resolution",
+                            "checks": [{"name": "min_side_px", "passed": False, "value": int(min(img.shape[:2]))}]}}
     crop, box = imaging.centre_crop(img, 1.0, CROP_FRAC)
     x = imaging.resize(crop, 224, 224)
     checks, reason = imaging.basic_checks(crop, x, entry["quality"])

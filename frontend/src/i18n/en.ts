@@ -582,6 +582,7 @@ export const en = {
   'quality.too_short': 'The video is too short.',
   'quality.too_dark': 'The image or video is too dark.',
   'quality.blurry': 'The image is blurry.',
+  'quality.low_resolution': 'The photo is too small. Use the phone camera, not a screenshot or thumbnail.',
   'quality.no_animal': 'No animal was found.',
   'quality.muzzle_not_centred': 'The muzzle is not centred.',
   'quality.not_rear_top_view': 'The animal is not shown from behind and above.',

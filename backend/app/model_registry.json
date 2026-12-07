@@ -17,6 +17,32 @@
       "licence": "Code: repository licence. Head trained on UBC lameness hierarchy videos (CC BY 4.0, doi:10.5683/SP3/QF1VTK). Segmenter: torchvision LR-ASPP MobileNetV3 weights (BSD-3-Clause).",
       "card": "ml/lameness/MODEL_CARD.md",
       "evaluation": "ml/lameness/EVALUATION.md"
+    },
+    "muzzle_embed": {
+      "name": "maaducare-muzzle-embed",
+      "version": "1.0.0",
+      "enabled": true,
+      "file": "muzzle_embedder_v1.onnx",
+      "sha256": "7856c8c5d439fc25f3ca10033d00376c2ab6e6709fb24b639593244a5abead48",
+      "extra_files": {
+        "view_gate": {
+          "file": "view_gate_v1.onnx",
+          "sha256": "6555d73360dd056689b06335f49f73e241870a73d76cf52d7d21c6126dccdab7"
+        }
+      },
+      "thresholds": {
+        "review": 0.5303,
+        "accept": 0.748,
+        "basis": "open-set on calib identities: 95th/99th percentile of best similarity of new-animal queries (ml/muzzle/open_set_thresholds.py). Cosine similarity, not a probability."
+      },
+      "quality": {
+        "min_luma": 35,
+        "min_sharpness": 12.0,
+        "min_gate_prob": 0.5
+      },
+      "licence": "Code: repository licence. Fine-tuned on the beef cattle muzzle database (Zenodo 6324361, CC BY 4.0) from torchvision ResNet-50 ImageNet weights (BSD-3-Clause). View gate: torchvision MobileNetV3-Large weights (BSD-3-Clause) + logistic head trained on the CC BY 4.0 datasets in ml/DATASETS.md.",
+      "card": "ml/muzzle/MODEL_CARD.md",
+      "evaluation": "ml/muzzle/EVALUATION.md"
     }
   }
 }
