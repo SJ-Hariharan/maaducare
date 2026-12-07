@@ -60,11 +60,14 @@ def test_2_to_5_record_upload_process_result_history(client, make_farmer, walkin
     assert out["status"] in ("COMPLETED", "INCONCLUSIVE"), out["status_detail"]
     assert out["jobs"][0]["status"] == "succeeded" and out["jobs"][0]["attempts"] == 1
     modules = {r["module"]: r for r in out["results"]}
-    assert {"media_quality", "recording_suitability", "evidence_integrity", "gait_screening", "triage",
+    assert {"media_quality", "recording_suitability", "evidence_integrity", "lameness", "triage",
             "animal_presence"} <= set(modules)
     q = modules["media_quality"]["details"]
     assert q["frames_analysed"] >= 8 and len(q["frames"]) == q["frames_analysed"]
-    assert modules["gait_screening"]["status"] == "not_run"  # no fabricated lameness result
+    # The test video is a generated pattern with no cow: the lameness model must abstain (inconclusive) or, where no
+    # verified model file is installed, report not_run. It must never produce a score.
+    assert modules["lameness"]["status"] in ("not_run", "inconclusive")
+    assert "gait_score" not in (modules["lameness"]["details"].get("output") or {})
     assert modules["triage"]["details"]["level"] == "contact_vet"
     assert all(r["limitations"] for r in out["results"])
     media = out["media"][0]

@@ -164,6 +164,11 @@ def case_detail(case_id: uuid.UUID, user: User = Depends(get_current_user), db: 
                      farm_id=case.farm_id)
         db.commit()
     health_ok = can_access_farm(db, user, db.get(Farm, case.farm_id), "health")
+    from app.models import ModelRun, IdentityQuery, RecordingSession
+    from app.services.model_results import serialize
+    runs_q = sa.select(ModelRun).join(RecordingSession, ModelRun.recording_id == RecordingSession.id).where(
+        RecordingSession.animal_id == case.animal_id, RecordingSession.insurance_case_id.is_not(None))
+    runs = db.execute(runs_q.order_by(ModelRun.created_at.desc())).scalars().all()
     return _case_out(
         db, case, CaseDetailOut,
         animal=animal_out(db, animal, user, include_health=health_ok),
@@ -176,6 +181,8 @@ def case_detail(case_id: uuid.UUID, user: User = Depends(get_current_user), db: 
         registration_media=[media_out(m, user) for m in reg_media],
         timeline=[TimelineOut.model_validate(t) for t in tl
                   if health_ok or t.event_type in ("registered", "status_change", "insurance_case", "recording_submitted")],
+        model_runs=[serialize(db, r, user) for r in runs],
+        identity_queries=[serialize(db, r, user).identity for r in runs if r.task == "muzzle_embed" and serialize(db, r, user).identity],
     )
 
 
@@ -301,6 +308,8 @@ def case_report(case_id: uuid.UUID, user: User = Depends(get_current_user), db: 
                  f"<td>{e(f.explanation)}</td><td>{e(f.resolution_note or '')}</td></tr>" for f in detail.flags)
     ac = "".join(f"<tr><td>{a.created_at:%Y-%m-%d %H:%M}</td><td>{e(a.actor_name or '')} ({e(a.actor_role or '')})</td>"
                  f"<td>{e(a.kind)}</td><td>{e(a.decision or '')}</td><td>{e(a.note or '')}</td></tr>" for a in detail.actions)
+    modelrows = "".join(f"<tr><td>{e(r.task)}</td><td>{e(r.status)}</td><td>{e(r.model.version if r.model else 'n/a')}</td>"
+        f"<td>{e(str(r.quality))}</td><td>{e(str(r.uncertainty))}</td><td>{e(', '.join(r.limitations))}</td></tr>" for r in detail.model_runs)
     ids = "".join(f"<li>{e(i.kind.value)} {e(i.value)} — {e(i.verification_status)}</li>" for i in detail.animal.identifiers)
     ck = detail.checklist
     audit.record(db, action="case.export", entity_type="insurance_case", entity_id=case_id, actor=user,
@@ -323,4 +332,5 @@ Generated {datetime.now(timezone.utc):%Y-%m-%d %H:%M} UTC.</p>
 <h2>Evidence items (SHA-256 fingerprints)</h2><table><tr><th>Role</th><th>Added</th><th>Kind</th><th>SHA-256</th><th>Captured (phone clock)</th><th>Source</th></tr>{ev or '<tr><td colspan=6>None</td></tr>'}</table>
 <h2>Anomaly flags</h2><table><tr><th>Type</th><th>Severity</th><th>Status</th><th>Explanation</th><th>Reviewer note</th></tr>{fl or '<tr><td colspan=5>None</td></tr>'}</table>
 <h2>Review history</h2><table><tr><th>When</th><th>Who</th><th>Action</th><th>Decision</th><th>Note</th></tr>{ac or '<tr><td colspan=5>None</td></tr>'}</table>
+<h2>Model outputs (decision support only)</h2><table><tr><th>Task</th><th>Status</th><th>Version</th><th>Quality</th><th>Uncertainty</th><th>Limitations</th></tr>{modelrows or '<tr><td colspan=6>None</td></tr>'}</table>
 </body></html>""")

@@ -26,6 +26,7 @@ from app.core.storage import get_storage
 from app.models import (Animal, AnimalIdentifier, BodyConditionScore, Consent, EnvironmentalAlert, EvidenceItem,
                         Farm, FarmAccessGrant, HealthObservation, InsuranceCase, LegalHold, MediaAsset, Notification,
                         PrivacyRequest, RecordingSession, User, VeterinaryRecord, WeatherObservation)
+from app.models import ModelRun, MuzzleTemplate, AnalysisResult
 from app.models.privacy import LegalHoldScope
 from app.services.storage_ops import purge_asset
 
@@ -163,6 +164,11 @@ def _erase_asset(db: Session, a: MediaAsset, now: datetime) -> None:
     a.original_filename = None
     a.media_info = None
     a.derived = []
+    run_ids = list(db.execute(sa.select(ModelRun.id).where(ModelRun.media_asset_id == a.id)).scalars())
+    if run_ids:
+        db.execute(sa.delete(MuzzleTemplate).where(MuzzleTemplate.media_asset_id == a.id))
+        db.execute(sa.delete(ModelRun).where(ModelRun.id.in_(run_ids)))
+        db.execute(sa.delete(AnalysisResult).where(AnalysisResult.media_asset_id == a.id))
 
 
 def write_ledger(request_id: uuid.UUID, user_id: uuid.UUID, complete: bool) -> None:
@@ -219,6 +225,11 @@ def data_export(db: Session, user: User) -> dict:
                 "media": [{"id": str(m.id), "kind": m.kind.value, "stored_at": m.stored_at.isoformat() if m.stored_at else None,
                            "sha256": m.sha256, "deleted": m.deleted_at is not None}
                           for m in db.execute(sa.select(MediaAsset).where(MediaAsset.animal_id == a.id)).scalars()],
+                "model_runs": [{"id": str(r.id), "task": r.task, "status": r.status,
+                                "quality": r.quality, "output": r.output, "uncertainty": r.uncertainty,
+                                "failure_reason": r.failure_reason}
+                               for r in db.execute(sa.select(ModelRun).join(RecordingSession,
+                                   ModelRun.recording_id == RecordingSession.id).where(RecordingSession.animal_id == a.id)).scalars()],
             } for a in animals],
         })
         out["sharing"] += [{"farm_id": str(g.farm_id), "organisation": g.organisation.name,

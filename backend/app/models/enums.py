@@ -74,6 +74,7 @@ class RecordingPurpose(str, enum.Enum):
     mobility = "mobility"  # walking video, side view
     identity = "identity"  # muzzle / coat / ear-tag photos
     health = "health"  # body areas relevant to an observation
+    body_condition = "body_condition"
     insurance = "insurance"  # evidence for an insurance case
 
 
