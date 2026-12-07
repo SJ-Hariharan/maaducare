@@ -8,7 +8,30 @@ Owners: *Eng* = development team · *Op* = operating organisation · *Counsel* =
 Baseline at the start of this pass (2026-11-27, branch `completion-pass-review-fixes`, HEAD `033b79d`, clean
 tree): backend 65 passed (SQLite); vitest 12 passed; Docker, PostgreSQL and Redis not running.
 
-## Release classification (2026-11-27)
+## Release classification (2026-12-07, branch `engineering-completion`)
+**Engineering-complete for the scoped workflows 1–10. Not pilot-ready. Not production-ready.**
+
+*Engineering-complete* here means: every workflow in docs/SPECIFICATION.md is implemented, and has passed the
+automated gates and an executed, disposable production-topology rehearsal. It does **not** mean field-validated.
+
+| Gate | Result (2026-12-07) |
+|---|---|
+| Backend tests | 141 passed on SQLite; 141 passed on disposable PostgreSQL 17 (`postgres:17-alpine` container) |
+| Frontend | vitest 34 passed; `tsc -b` clean; `npm run build` OK |
+| Browser e2e (Playwright, Chromium, Pixel 7 **emulation**) | 9 passed: farmer journey (register → farm → animals → real WebM → worker → result → history), farmer account, URL tampering, privacy request, erasure, insurer review + flag + decision, operator audit verify + job re-queue, negative authorisation, vet write / co-op / insurer / immediate revocation |
+| Migrations with retained data | PostgreSQL 17 DB seeded by the pre-round code (users, farms, 4 processed recordings, media, results, timeline, audit), upgraded `242f068826f6 → a1b2c3d4e5f6`, downgraded, re-upgraded: all 29 tables' row counts identical; `alembic check` no drift; storage reconcile consistent |
+| Production-topology rehearsal (`deploy/rehearsal/run.sh`) | **passed** (44 checks) on the integrated code: fail-closed config; Caddy TLS edge + headers; operator provisioned by CLI; 2 farmers, 3 recordings processed by worker + no-network sandbox; originals in S3 (SeaweedFS) with SSE; signed range read 206; cross-farmer 404; metrics + Prometheus scraping + 11 alert rules loaded; encrypted backup (DB + media) verified; isolated restore-test 6/6; erasure; restore-apply into a NEW database + NEW bucket with ledger re-application; stack switched to the recovered DB; erased farmer stays erased |
+| CI on GitHub | executed on draft PR #1, run 47804505871: backend (SQLite, PostgreSQL 17, migration round trip + drift, prod config check, pip-audit), frontend (tests, tsc, build, npm audit), images (non-root, trivy, SBOM), repo scan (trivy fs) — **all success** |
+| Dependency findings | npm production deps: 0 advisories after the react-router 7 / zod 4 / vite 8 / vitest 5 upgrades. Remaining: 4 moderate in the build-time chain vite-plugin-pwa → workbox-build → glob/minimatch (not shipped to browsers). Python: pip-audit clean in CI |
+| Physical phones / weak field networks | **not run — no devices.** Procedure: docs/FIELD_TEST_PROCEDURE.md (unverified) |
+
+Why it is not pilot-ready: every gate that needs people, devices or accounts is still open (section 11 and
+PILOT_VALIDATION.md A–F): physical-phone and field-network tests; real consented media; veterinary sign-off of triage
+and heat advice; Tamil native-speaker review; counsel decisions (data fiduciary, notice, retention, minors);
+production accounts, domain, bucket/KMS, log store, alert routing and budget. Why not production-ready: all of the
+above, plus no penetration test, no production-size restore drill or measured RTO, and the sandbox parser CVEs (§3).
+
+### Previous classification (2026-11-27)
 **Demo-ready.** Not pilot-ready, not production-ready.
 
 Reason: the engineering controls for a secure single-VM deployment now exist and are tested (fail-closed
@@ -56,10 +79,12 @@ penetration test. The pilot gate in PILOT_VALIDATION.md sections A–F is unchan
 | Requirement | Status | Evidence | Owner |
 |---|---|---|---|
 | Shared (Redis) rate limiting; fallback never unlimited | verified | `test_redis_limiter_is_shared_between_instances`, `test_login_limit_enforced_through_redis` (real redis-server), `test_limiter_falls_back_when_redis_down` | Eng |
+| Authorisation matrix: 11 actors × 15 resources (165 reads), every ID-bearing route (manifest test fails when a new route has no case), same-request revocation incl. signed links | verified | `test_role_workflows.py`; found and fixed: policy reads needed only profile scope; insurers could read health recordings; open-flag counts visible to vets/co-ops | Eng |
 | Object/role authorisation on every route; regression tests | verified | test_9 suite, review-fix tests, `test_platform_admin_cannot_write_farm_data`, Playwright negative-authorisation spec (8/8 on 2026-11-27) | Eng |
 | Revoked grants, view vs write health, session revocation, case decision rules | verified | existing + new tests (see TEST_PLAN.md) | Eng |
 | Platform-admin reads audited | verified | `test_platform_admin_reads_are_audited`; Playwright asserts `admin.read` | Eng |
 | External audit-head anchoring | implemented | `python -m app.cli audit-anchor`; procedure OPERATIONS.md §5; WORM location | Op |
+| Staff and organisation provisioning, operator password reset (one-time password, sessions revoked), all audited | verified | `create-organisation`, `create-staff`, `reset-password` CLI; `test_ops_restore.py`; rehearsal step 6 (production has no other way to create staff) | Eng |
 | Operator session revocation / deactivation | implemented | `revoke-sessions` CLI, `test_operator_can_revoke_a_users_sessions`; no UI (ASVS 7.4.5 partial) | Eng |
 | Account recovery without admin | blocked | needs channel/provider/cost/consent/identity decision (no SMS added) | Op/Counsel |
 | Breached-password check (ASVS 6.2.12), MFA | deferred | not implemented | Eng |
@@ -82,19 +107,22 @@ penetration test. The pilot gate in PILOT_VALIDATION.md sections A–F is unchan
 |---|---|---|---|
 | Encrypted PostgreSQL + media backups, retention, verify | verified | `backup-create` / `backup-verify` on 2026-11-27; crypto tamper tests | Eng |
 | Isolated full restore with DB/media consistency | verified (small, synthetic) | `restore-test` all six checks ok (BACKUP_RESTORE.md) | Eng |
+| Disaster recovery into a new empty database + bucket, erasure ledger re-applied (`restore-apply`, `ledger-export`) | verified (rehearsal) | `test_ops_restore.py` (8); rehearsal step 12–13 on 2026-12-07 | Eng |
+| Restore refuses a dump from a newer pg_dump | verified | `test_restore_refuses_dump_from_newer_pg_dump`; PostgreSQL 17 everywhere (found by the rehearsal: pg_dump 17 output failed on PG16) | Eng |
 | Off-host copies, production-size drill, measured RTO, PITR | blocked | needs infrastructure | Op |
 | RPO/RTO/availability/alert targets | blocked (proposed) | BACKUP_RESTORE.md, OPERATIONS.md §2 | Op |
 | Monitoring metrics (readiness, DB, storage, queue, jobs, backup/restore age, sandbox heartbeat, overdue requests) | verified | `test_metrics_requires_token`, `test_ready_reports_storage` | Eng |
-| Alert routing to people | blocked | monitoring product | Op |
+| Prometheus scrape + alert rules | verified (rehearsal) | `deploy/monitoring/` (11 rules, `promtool check rules` SUCCESS); rehearsal: target up, rules healthy, none firing | Eng |
+| Alert routing to people | blocked | Alertmanager/receiver product and on-call people | Op |
 | Incident, rollback, migration procedures; owner placeholders | implemented | INCIDENT_RESPONSE.md, OPERATIONS.md | Op |
 | Worker fork safety (found during this pass) | verified | `test_fork_safety.py`; container e2e 8/8 after fix | Eng |
 
 ## 7. Supply chain and release
 | Requirement | Status | Evidence | Owner |
 |---|---|---|---|
-| CI: backend (SQLite+PG), frontend, tsc, build, migrations, config check, scans, SBOM | implemented | `.github/workflows/ci.yml` (YAML parsed; **not executed on GitHub** — no remote run) | Eng |
+| CI: backend (SQLite+PG), frontend, tsc, build, migrations, config check, scans, SBOM | verified | executed on GitHub 2026-12-07 (draft PR #1, run 47804505871): all four jobs success | Eng |
 | Hash-pinned Python deps = tested versions | verified | `requirements.lock` / `requirements-dev.lock`; `pip-audit` → no known vulnerabilities (2026-11-27) | Eng |
-| npm production deps | deferred | react-router 6.30.6 (2 moderate), zod 3.25.76 (1 high) — fixes need majors (react-router 7, zod 4); dev-only vite/vitest issues need vite 8 / vitest 5 | Eng |
+| npm production deps | verified | majors upgraded 2026-12-07 (react-router 7, zod 4, @hookform/resolvers 5, vite 8, vitest 5, vite-plugin-pwa 2, tailwind 4); `npm audit --omit=dev` → 0. Remaining 4 moderate are build-time only (workbox-build → glob/minimatch) | Eng |
 | Images non-root, pinned by digest, OS updates at build | verified | `USER 10001:10001` / `nginx`; digests in Dockerfiles/compose; trivy web image 0 HIGH/CRITICAL | Eng |
 | Secret scanning | verified | gitleaks history + tree: 1 documented false positive (`.gitleaksignore`); `backend/.env` ignored, never committed | Eng |
 | Migration backup/rollback guidance; upgrade test with data | verified | OPERATIONS.md §6; upgrade test 2026-11-27 | Eng |
@@ -112,6 +140,8 @@ penetration test. The pilot gate in PILOT_VALIDATION.md sections A–F is unchan
 | Requirement | Status | Evidence | Owner |
 |---|---|---|---|
 | Browser walkthrough farmer + staff | partial | Built-in browser 2026-11-27: Tamil settings/privacy notice, request submission, staff privacy screen; Playwright covers farmer journey, account, privacy, erasure, insurer review + flag + decision, audit verify, job re-queue, negative authz (8/8 on the container stack). Not manually walked: vet and co-op screens this pass | Eng |
+| Browser e2e for every role on the integrated code | verified (emulation) | Playwright 9/9 on 2026-12-07 incl. `staff-roles.spec.ts` (vet write scope, co-op, insurer request-evidence + decision, revocation) | Eng |
+| Physical phones and weak networks | blocked | procedure written, **not executed** (no devices): docs/FIELD_TEST_PROCEDURE.md | Op/Eng |
 | Accessibility audit with screen readers; mobile layouts on devices | blocked | needs devices/testers | Eng/Op |
 | Real phones, weak networks, real recordings, vet review, Tamil review | blocked | PILOT_VALIDATION.md A–E (field protocols there) | Op/Vet/Tamil |
 
@@ -151,4 +181,4 @@ development team for selected requirements only — **not** a certification or a
 2. **Operations (Op):** hosting provider/region/VM; managed vs self-run PostgreSQL/Redis; object storage + KMS; domain/DNS; registry; secret manager; log store + retention; monitoring/alert routing; off-host backups; RPO/RTO/availability acceptance; on-call and owners; budget.
 3. **Providers (Op):** weather plan (Open-Meteo customer API or alternative) and attribution placement; any SMS/OTP channel for account recovery (cost, consent, identity verification).
 4. **Clinical / language / field (Vet, Tamil, Op):** triage rule and heat-advice sign-off; Tamil review of all strings (97 added on 2026-11-27); device, weak-network and real-recording protocols (PILOT_VALIDATION.md).
-5. **Engineering follow-ups (Eng):** npm major upgrades; malware scanning design; breached-password check; admin session-revocation UI; split sandbox image without the API code; weather request de-duplication by grid cell; production-topology rehearsal on a real bucket with MinIO/AWS.
+5. **Engineering follow-ups (Eng):** ~~npm major upgrades~~ (done 2026-12-07); malware scanning design; breached-password check; admin session-revocation UI; split sandbox image without the API code; weather request de-duplication by grid cell; production-topology rehearsal on a real provider bucket and domain (the local rehearsal passed 2026-12-07); physical-phone run of docs/FIELD_TEST_PROCEDURE.md; staff-provisioning and session-revocation UI; workbox-build advisory follow-up.
