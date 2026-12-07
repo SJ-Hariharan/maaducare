@@ -110,6 +110,9 @@ class Settings(BaseSettings):
     backup_key: str = ""  # base64 32-byte key for encrypted backups (ops tooling only)
     backup_dir: Path = Path("./var/backups")
     backup_retention_days: int = 35  # proposal only; the operator decides (docs/BACKUP_RESTORE.md)
+    # S3 only: also copy every object (originals, derivatives, erasure ledger) into the encrypted backup, so a
+    # restore does not depend on the bucket surviving. Local storage is always archived.
+    backup_include_media: bool = False
 
 
 def _load_file_secrets() -> dict:
