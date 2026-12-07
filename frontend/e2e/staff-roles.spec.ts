@@ -2,8 +2,8 @@ import { expect, test, type APIRequestContext, type Page } from '@playwright/tes
 
 const DEMO_PASS = 'demo-pass-2026'
 const STAFF = { vet: '9000000002', insurer: '9000000003', coop: '9000000004' }
-let seq = 0
-const phone = () => '95' + String(Date.now() + seq++).slice(-8)
+// Unique across parallel workers (Date.now() alone collides within one millisecond).
+const phone = () => '95' + String(Math.floor(Math.random() * 1e8)).padStart(8, '0')
 
 async function loginApi(request: APIRequestContext, p: string) {
   const r = await request.post('/api/v1/auth/login', { data: { phone: p, password: DEMO_PASS } })
@@ -31,7 +31,7 @@ async function uploadEvidencePhoto(request: APIRequestContext, headers: Record<s
   const rec = await (await request.post('/api/v1/recordings', { headers, data: {
     animal_id: animalId, purpose: 'identity', consent_storage: true,
   } })).json()
-  const photo = Uint8Array.from(atob('/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////2wBDAf//////////////////////////////////////////////////////////////////////////////////////wAARCAABAAEDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAv/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/9oADAMBAAIQAxAAAAH/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/9oACAEBAAEFAqf/xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oACAEDAQE/AX//xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oACAECAQE/AX//xAAUEAEAAAAAAAAAAAAAAAAAAAAA/9oACAEBAAY/Al//xAAUEAEAAAAAAAAAAAAAAAAAAAAA/9oACAEBAAE/IX//2Q=='), (c) => c.charCodeAt(0))
+  const photo = Buffer.from('/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////2wBDAf//////////////////////////////////////////////////////////////////////////////////////wAARCAABAAEDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAv/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/9oADAMBAAIQAxAAAAH/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/9oACAEBAAEFAqf/xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oACAEDAQE/AX//xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oACAECAQE/AX//xAAUEAEAAAAAAAAAAAAAAAAAAAAA/9oACAEBAAY/Al//xAAUEAEAAAAAAAAAAAAAAAAAAAAA/9oACAEBAAE/IX//2Q==', 'base64')
   const slot = await (await request.post(`/api/v1/recordings/${rec.id}/media`, { headers, data: {
     kind: 'image', mime_type: 'image/jpeg', size_bytes: photo.length,
   } })).json()
@@ -86,15 +86,15 @@ test('vet write scope, co-op overview, insurer overview, and immediate revocatio
   await flag.getByLabel('Reviewer note (required)').fill('Reviewed matching synthetic video')
   await flag.getByRole('button', { name: 'Acknowledge' }).click()
   await expect(page.getByText('Reviewed matching synthetic video')).toBeVisible()
-  await page.getByRole('button', { name: 'Request evidence' }).click()
+  await page.getByRole('button', { name: 'Request more evidence' }).click()
   await page.getByRole('button', { name: /Video/ }).click()
-  await page.getByLabel('Note').fill('Please upload an additional clear recording')
+  await page.getByLabel('Note', { exact: true }).fill('Please upload an additional clear recording')
   await page.getByRole('button', { name: 'Submit' }).click()
-  await expect(page.getByText('Please upload an additional clear recording')).toBeVisible()
+  await expect(page.getByText('Please upload an additional clear recording').first()).toBeVisible()
   await page.getByRole('button', { name: 'Record decision' }).click()
   await page.getByLabel('Reason (required)').fill('Synthetic review completed')
   await page.getByRole('button', { name: 'Submit' }).click()
-  await expect(page.getByText('Synthetic review completed')).toBeVisible()
+  await expect(page.getByText('Synthetic review completed').first()).toBeVisible()
 
   await request.delete(`/api/v1/farms/${f.farm.id}/grants/${(await viewGrant.json()).id}`, { headers: f.h })
   await useToken(page, vet.Authorization.slice('Bearer '.length))

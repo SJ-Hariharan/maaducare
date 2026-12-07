@@ -7,7 +7,8 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const VIDEO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../backend/tests/fixtures/chrome_mediarecorder_canvas.webm')
-const phone = () => '97' + String(Date.now()).slice(-8)
+// Unique across parallel workers (Date.now() alone collides within one millisecond).
+const phone = () => '97' + String(Math.floor(Math.random() * 1e8)).padStart(8, '0')
 
 test('farmer registers, adds farm and animal, records a walking video and sees the processed result', async ({ page }) => {
   await page.goto('/register')
