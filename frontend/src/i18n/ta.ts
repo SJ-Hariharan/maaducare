@@ -477,4 +477,10 @@ export const ta: Partial<Record<MsgKey, string>> = {
   'err.hold_not_found': 'நிறுத்திவைப்பு கிடைக்கவில்லை.',
   'err.request_not_found': 'கோரிக்கை கிடைக்கவில்லை.',
   'err.internal_error': 'சேவையகத்தில் ஏதோ தவறு நடந்தது. சிறிது நேரம் கழித்து மீண்டும் முயற்சிக்கவும்.',
+  // package D
+  'staff.no_longer_shared': 'இந்தத் தகவலை உங்கள் நிறுவனம் இனி பகிரவில்லை, அல்லது உங்கள் பங்கிற்கு இதைப் பார்க்க அனுமதி இல்லை.',
+  'staff.pagination': 'பட்டியல் பக்கங்கள்', 'staff.page_previous': 'முந்தையது', 'staff.page_next': 'அடுத்தது', 'staff.page_number': 'பக்கம் {n}',
+  'staff.empty_recordings': 'பகிரப்பட்ட இந்தப் பதிவில் காணொளி அல்லது புகைப்படம் இல்லை.', 'staff.empty_evidence': 'இந்த வழக்கில் இன்னும் ஆதாரம் இணைக்கப்படவில்லை.',
+  'staff.empty_history': 'இந்தக் கால்நடைக்கு வரலாற்றுப் பதிவு இல்லை.', 'staff.empty_audit': 'தணிக்கை நிகழ்வுகள் எதுவும் இல்லை.',
+  'staff.empty_animals': 'பகிரப்பட்ட இந்தப் பண்ணையில் கால்நடைகள் இல்லை.',
 }
