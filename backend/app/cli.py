@@ -38,7 +38,13 @@ from app.core.security import hash_password
 from app.models import Animal, AnimalIdentifier, Farm, FarmAccessGrant, Organisation, OwnershipEvent, User
 from app.models.enums import IdentifierKind, IdentifierSource, OrgKind, Role, Sex, Species
 
-DEMO_PASSWORD = "demo-pass-2026"  # documented in docs/DEMO_GUIDE.md; demo accounts only
+def _demo_password() -> str:
+    """Demo accounts get MC_DEMO_PASSWORD if set (disposable test stacks), otherwise a fresh random password that is
+    printed once. No demo password is stored in the code or the docs."""
+    import os
+    import secrets
+
+    return os.environ.get("MC_DEMO_PASSWORD") or secrets.token_urlsafe(12)
 
 DEMO_USERS = [
     ("9000000001", "Demo Farmer Selvi", Role.farmer, None),
@@ -53,11 +59,12 @@ def seed_demo() -> None:
     from app.core.config import get_settings
 
     if get_settings().env == "production":
-        sys.exit("seed-demo refuses to run with MC_ENV=production (demo accounts have a published password)")
+        sys.exit("seed-demo refuses to run with MC_ENV=production (demo accounts are for demonstrations only)")
     db = SessionLocal()
     if db.execute(sa.select(User).where(User.phone == DEMO_USERS[0][0])).scalar():
         print("demo data already present")
         return
+    password = _demo_password()
     orgs: dict[str, Organisation] = {}
     users: dict[Role, User] = {}
     for phone, name, role, org in DEMO_USERS:
@@ -67,7 +74,7 @@ def seed_demo() -> None:
             db.add(org_row)
             db.flush()
             orgs[org[1].value] = org_row
-        u = User(phone=phone, full_name=name, role=role, password_hash=hash_password(DEMO_PASSWORD),
+        u = User(phone=phone, full_name=name, role=role, password_hash=hash_password(password),
                  organisation_id=org_row.id if org_row else None, preferred_language="ta" if role == Role.farmer else "en",
                  is_demo=True)
         db.add(u)
@@ -106,7 +113,7 @@ def seed_demo() -> None:
     audit.record(db, action="demo.seed", entity_type="farm", entity_id=farm.id, farm_id=farm.id,
                  details={"note": "demonstration accounts created"})
     db.commit()
-    print("Demo accounts created (password: %s):" % DEMO_PASSWORD)
+    print("Demo accounts created (password, shown once: %s):" % password)
     for phone, name, role, _ in DEMO_USERS:
         print(f"  {role.value:15s} {phone}  {name}")
 
@@ -289,6 +296,20 @@ def revoke_sessions() -> None:
     print("sessions revoked" + (" and account deactivated" if deactivate else ""))
 
 
+def models_verify() -> None:
+    """Check every enabled model's files (main + extra) against the registry SHA-256. Exit 1 if any is not ok.
+    Usage: models-verify [--dir PATH]  (default MC_MODEL_DIR)."""
+    from pathlib import Path
+
+    from app.ml_registry import verify_files
+
+    a = _parse("models-verify", [(("--dir",), {"default": None})])
+    res = verify_files(Path(a.dir) if a.dir else None)
+    _json(res)
+    if any(v not in ("ok", "disabled") for v in res.values()):
+        sys.exit(1)
+
+
 def _parse(prog: str, spec: list[tuple]) -> "argparse.Namespace":
     import argparse
 
@@ -408,7 +429,8 @@ COMMANDS = {"seed-demo": seed_demo, "heat-sweep": heat_sweep, "sweep": sweep, "c
             "verify-restored": verify_restored, "backup-create": backup_create, "backup-verify": backup_verify,
             "backup-prune": backup_prune, "restore-test": restore_test_cmd, "restore-apply": restore_apply_cmd, "ledger-export": ledger_export, "reapply-erasures": reapply_erasures, "revoke-sessions": revoke_sessions,
             "generate-backup-key": generate_backup_key, "create-organisation": create_organisation,
-            "list-organisations": list_organisations, "create-staff": create_staff, "reset-password": reset_password}
+            "list-organisations": list_organisations, "create-staff": create_staff, "reset-password": reset_password,
+            "models-verify": models_verify}
 
 if __name__ == "__main__":
     cmd = sys.argv[1] if len(sys.argv) > 1 else ""

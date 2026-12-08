@@ -1,0 +1,178 @@
+{
+ "dataset": "UBC lameness hierarchy, doi:10.5683/SP3/QF1VTK (CC BY 4.0)",
+ "n_videos": 30,
+ "n_cows": 30,
+ "n_sessions": 19,
+ "positives_gs_ge_2_5": 7,
+ "split": "leave-one-session-out (date+camera clip); one video per cow",
+ "seed": 20261207,
+ "results": {
+  "mean": {
+   "mae": 0.3171984025623876,
+   "rmse": 0.4483617199076668,
+   "spearman": -0.672953622106029,
+   "pearson": -0.8050521413561857,
+   "auc_gs_ge_2_5": 0.03726708074534161,
+   "confusion_gs_ge_2_5": {
+    "tp": 0,
+    "fn": 7,
+    "tn": 23,
+    "fp": 0
+   },
+   "sensitivity": [
+    0.0,
+    [
+     0.0,
+     0.354
+    ]
+   ],
+   "specificity": [
+    1.0,
+    [
+     0.857,
+     1.0
+    ]
+   ]
+  },
+  "back_arch": {
+   "mae": 0.2935187628596739,
+   "rmse": 0.4051108591357405,
+   "spearman": 0.47258595747042265,
+   "pearson": 0.3802729299965272,
+   "auc_gs_ge_2_5": 0.8074534161490683,
+   "confusion_gs_ge_2_5": {
+    "tp": 5,
+    "fn": 2,
+    "tn": 18,
+    "fp": 5
+   },
+   "sensitivity": [
+    0.7142857142857143,
+    [
+     0.359,
+     0.918
+    ]
+   ],
+   "specificity": [
+    0.782608695652174,
+    [
+     0.581,
+     0.903
+    ]
+   ]
+  },
+  "ridge": {
+   "mae": 0.31495518355189855,
+   "rmse": 0.43382462856736537,
+   "spearman": 0.3248328869206932,
+   "pearson": 0.17348181569047155,
+   "auc_gs_ge_2_5": 0.6832298136645962,
+   "confusion_gs_ge_2_5": {
+    "tp": 3,
+    "fn": 4,
+    "tn": 20,
+    "fp": 3
+   },
+   "sensitivity": [
+    0.42857142857142855,
+    [
+     0.158,
+     0.75
+    ]
+   ],
+   "specificity": [
+    0.8695652173913043,
+    [
+     0.679,
+     0.955
+    ]
+   ]
+  },
+  "nested_selection": {
+   "mae": 0.2935187628596739,
+   "rmse": 0.4051108591357405,
+   "spearman": 0.47258595747042265,
+   "pearson": 0.3802729299965272,
+   "auc_gs_ge_2_5": 0.8074534161490683,
+   "confusion_gs_ge_2_5": {
+    "tp": 5,
+    "fn": 2,
+    "tn": 18,
+    "fp": 5
+   },
+   "sensitivity": [
+    0.7142857142857143,
+    [
+     0.359,
+     0.918
+    ]
+   ],
+   "specificity": [
+    0.782608695652174,
+    [
+     0.581,
+     0.903
+    ]
+   ],
+   "inner_picks": {
+    "back_arch": 19
+   }
+  },
+  "permutation_test_ridge_mae": {
+   "n": 200,
+   "p_value": 0.3582089552238806
+  },
+  "permutation_test_back_arch_mae": {
+   "n": 200,
+   "p_value": 0.03980099502487562
+  }
+ },
+ "deployed": "back_arch",
+ "largest_errors_deployed": [
+  {
+   "file": "280521_pm_MVI_0180_short_27_5087.MP4",
+   "cow": "5087",
+   "gs": 3.86666666666667,
+   "pred": 2.53
+  },
+  {
+   "file": "040621_pm_MVI_0187_short_11_6088.MP4",
+   "cow": "6088",
+   "gs": 3.53333333333333,
+   "pred": 2.55
+  },
+  {
+   "file": "040621_pm_MVI_0189_short_34_6094.MP4",
+   "cow": "6094",
+   "gs": 2.13333333333333,
+   "pred": 2.67
+  },
+  {
+   "file": "040621_pm_MVI_0189_short_41_7116.MP4",
+   "cow": "7116",
+   "gs": 2.53333333333333,
+   "pred": 3.06
+  },
+  {
+   "file": "110621_am_MVI_0192_short_22_6086.MP4",
+   "cow": "6086",
+   "gs": 2.93333333333333,
+   "pred": 2.49
+  },
+  {
+   "file": "280521_am_MVI_0177_short_31_7114.MP4",
+   "cow": "7114",
+   "gs": 2.0,
+   "pred": 2.44
+  }
+ ],
+ "final_alpha": 0.0,
+ "manifest_sha256": "4feeebb5f17131a5447229cd657e03605355c50eca1ddae93d0e77ed0c4c3842",
+ "features_sha256": "ff80a01eb50f69d36892319eeac80cb551813d7bba6ac77fdabbe71d465f3d3b",
+ "head_sha256": "e4ea87b17ff37e8e19dd5fb006047566eff9c7cb4dd68b95006855e6126a27c0",
+ "env": {
+  "python": "3.12.15",
+  "numpy": "2.5.5",
+  "sklearn": "1.9.1"
+ }
+}

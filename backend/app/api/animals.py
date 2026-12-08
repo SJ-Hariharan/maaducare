@@ -331,6 +331,11 @@ def export_health_history(animal_id: uuid.UUID, user: User = Depends(get_current
     vrows = "".join(f"<tr><td>{v.visit_date}</td><td>{e(v.vet_name or '')}</td><td>{e(v.findings or '')}</td>"
                     f"<td>{e(v.treatment or '')}</td></tr>" for v in vets)
     brows = "".join(f"<tr><td>{b.assessed_on}</td><td>{b.score}</td><td>{e(b.assessor_role)}</td></tr>" for b in bcs)
+    from app.models import ModelRun, RecordingSession, ModelVersion
+    mruns = db.execute(sa.select(ModelRun).join(RecordingSession, ModelRun.recording_id == RecordingSession.id)
+        .where(RecordingSession.animal_id == a.id).order_by(ModelRun.created_at.desc())).scalars().all()
+    mrows = "".join(f"<tr><td>{e(r.task)}</td><td>{e(r.status)}</td><td>{e((db.get(ModelVersion,r.model_version_id).version if r.model_version_id and db.get(ModelVersion,r.model_version_id) else 'n/a'))}</td>"
+        f"<td>{e(str(r.quality))}</td><td>{e(str(r.output))}</td><td>{e(str(r.uncertainty))}</td><td>{e(r.failure_reason or '')}</td></tr>" for r in mruns)
     ids = "".join(f"<li>{e(i.kind.value)}: {e(i.value)} ({e(i.verification_status.value)}, source {e(i.source.value)})</li>"
                   for i in a.identifiers)
     audit.record(db, action="animal.export", entity_type="animal", entity_id=a.id, actor=user, farm_id=a.farm_id)
@@ -348,5 +353,6 @@ field staff. Triage levels are rule-based referral guidance ({triage.ENGINE_VERS
 {''.join(rows) or '<tr><td colspan=5>None</td></tr>'}</table>
 <h2>Veterinary records</h2><table><tr><th>Date</th><th>Vet</th><th>Findings</th><th>Treatment</th></tr>{vrows or '<tr><td colspan=4>None</td></tr>'}</table>
 <h2>Body condition scores (manual, 1–5)</h2><table><tr><th>Date</th><th>Score</th><th>Assessed by</th></tr>{brows or '<tr><td colspan=3>None</td></tr>'}</table>
+<h2>Model outputs (decision support only)</h2><table><tr><th>Task</th><th>Status</th><th>Version</th><th>Quality</th><th>Output</th><th>Uncertainty</th><th>Failure</th></tr>{mrows or '<tr><td colspan=7>None</td></tr>'}</table>
 </body></html>"""
     return HTMLResponse(doc)

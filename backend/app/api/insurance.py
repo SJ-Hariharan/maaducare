@@ -164,6 +164,11 @@ def case_detail(case_id: uuid.UUID, user: User = Depends(get_current_user), db: 
                      farm_id=case.farm_id)
         db.commit()
     health_ok = can_access_farm(db, user, db.get(Farm, case.farm_id), "health")
+    from app.models import ModelRun, IdentityQuery, RecordingSession
+    from app.services.model_results import serialize
+    runs_q = sa.select(ModelRun).join(RecordingSession, ModelRun.recording_id == RecordingSession.id).where(
+        RecordingSession.animal_id == case.animal_id, RecordingSession.insurance_case_id.is_not(None))
+    runs = db.execute(runs_q.order_by(ModelRun.created_at.desc())).scalars().all()
     return _case_out(
         db, case, CaseDetailOut,
         animal=animal_out(db, animal, user, include_health=health_ok),
@@ -176,6 +181,8 @@ def case_detail(case_id: uuid.UUID, user: User = Depends(get_current_user), db: 
         registration_media=[media_out(m, user) for m in reg_media],
         timeline=[TimelineOut.model_validate(t) for t in tl
                   if health_ok or t.event_type in ("registered", "status_change", "insurance_case", "recording_submitted")],
+        model_runs=[serialize(db, r, user) for r in runs],
+        identity_queries=[serialize(db, r, user).identity for r in runs if r.task == "muzzle_embed" and serialize(db, r, user).identity],
     )
 
 
@@ -301,6 +308,7 @@ def case_report(case_id: uuid.UUID, user: User = Depends(get_current_user), db: 
                  f"<td>{e(f.explanation)}</td><td>{e(f.resolution_note or '')}</td></tr>" for f in detail.flags)
     ac = "".join(f"<tr><td>{a.created_at:%Y-%m-%d %H:%M}</td><td>{e(a.actor_name or '')} ({e(a.actor_role or '')})</td>"
                  f"<td>{e(a.kind)}</td><td>{e(a.decision or '')}</td><td>{e(a.note or '')}</td></tr>" for a in detail.actions)
+    modelrows = "".join(_model_row(r, e) for r in detail.model_runs)
     ids = "".join(f"<li>{e(i.kind.value)} {e(i.value)} — {e(i.verification_status)}</li>" for i in detail.animal.identifiers)
     ck = detail.checklist
     audit.record(db, action="case.export", entity_type="insurance_case", entity_id=case_id, actor=user,
@@ -323,4 +331,46 @@ Generated {datetime.now(timezone.utc):%Y-%m-%d %H:%M} UTC.</p>
 <h2>Evidence items (SHA-256 fingerprints)</h2><table><tr><th>Role</th><th>Added</th><th>Kind</th><th>SHA-256</th><th>Captured (phone clock)</th><th>Source</th></tr>{ev or '<tr><td colspan=6>None</td></tr>'}</table>
 <h2>Anomaly flags</h2><table><tr><th>Type</th><th>Severity</th><th>Status</th><th>Explanation</th><th>Reviewer note</th></tr>{fl or '<tr><td colspan=5>None</td></tr>'}</table>
 <h2>Review history</h2><table><tr><th>When</th><th>Who</th><th>Action</th><th>Decision</th><th>Note</th></tr>{ac or '<tr><td colspan=5>None</td></tr>'}</table>
+<h2>Model outputs (decision support only)</h2><p>Model outputs never decide this case. They are shown so a person can weigh them with the evidence above.</p><table><tr><th>Recording / time</th><th>Model</th><th>Status</th><th>Output</th><th>Input quality</th><th>Uncertainty</th><th>Human review</th><th>Limitations</th></tr>{modelrows or '<tr><td colspan=8>None</td></tr>'}</table>
 </body></html>""")
+
+
+_LIMIT_TEXT = {
+    "limit.model_decision_support_only": "Decision support only; does not decide a claim or diagnose disease.",
+    "limit.lameness_small_training_set": "Lameness model trained on 30 cows; few severe cases.",
+    "limit.bcs_domain_gap_parlour_camera": "BCS model trained on parlour-camera images, not phone photos.",
+    "limit.muzzle_similarity_not_probability": "Similarity is not a probability and does not establish identity or ownership.",
+}
+
+
+def _model_row(r, e) -> str:
+    """One auditable row per model run. Never includes embeddings."""
+    model = f"{r.model.name} {r.model.version}<br><small>sha256 {r.model.sha256[:16]}…</small>" if r.model else "n/a"
+    o = r.output or {}
+    if r.task == "lameness" and "gait_score" in o:
+        out = f"gait score {o['gait_score']} / 5 ({e(str(o.get('category')))})<br><small>{e(str(o.get('scale', '')))}</small>"
+    elif r.task == "bcs" and "bcs" in o:
+        out = f"BCS {o['bcs']} / 5<br><small>{e(str(o.get('scale', '')))}</small>"
+    elif r.task == "muzzle_embed":
+        out = "muzzle embedding (not shown)"
+    else:
+        out = e(r.failure_reason or "no value produced")
+    q = r.quality or {}
+    flat = []
+    for c in q.get("checks", []) or []:  # BCS nests per-image checks: {"image": i, "checks": [...]}
+        if isinstance(c, dict) and isinstance(c.get("checks"), list):
+            flat += [dict(x, name=f"image{c.get('image')}.{x.get('name')}") for x in c["checks"] if isinstance(x, dict)]
+        elif isinstance(c, dict):
+            flat.append(c)
+    checks = "; ".join(f"{c.get('name')}={c.get('value')}{'' if c.get('passed') else ' ✗'}" for c in flat)
+    quality = f"{e(str(q.get('decision', 'n/a')))}{(' — ' + e(str(q['reason']))) if q.get('reason') else ''}<br><small>{e(checks)}</small>"
+    u = r.uncertainty or {}
+    unc = e(f"80% interval {u['interval_80'][0]}–{u['interval_80'][1]}") if isinstance(u.get("interval_80"), list) else e(str(u.get("note", "")))
+    review = "".join(f"vet correction: {e(str(c.value))} — {e(str(getattr(c, 'note', '') or ''))}<br>" for c in (r.corrections or []))
+    if r.identity:
+        i = r.identity
+        review += (f"identity: {e(i.status)}, {len(i.candidates)} candidate(s) shown for review; human decision: "
+                   f"{e(i.decision)}{(' — ' + e(i.decision_note)) if i.decision_note else ''}")
+    lim = "<br>".join(e(_LIMIT_TEXT.get(x, x)) for x in r.limitations)
+    return (f"<tr><td>{e(str(r.recording_id))[:8]}<br><small>{r.created_at:%Y-%m-%d %H:%M}</small></td><td>{model}</td>"
+            f"<td>{e(r.status)}</td><td>{out}</td><td>{quality}</td><td>{unc}</td><td>{review or 'none'}</td><td>{lim}</td></tr>")

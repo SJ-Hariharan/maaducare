@@ -37,7 +37,7 @@ test('farmer registers, adds farm and animal, records a walking video and sees t
 
   await page.getByRole('link', { name: /A1/ }).click()
   await page.getByRole('button', { name: 'Record' }).click()
-  await page.getByRole('button', { name: /Walking \(mobility\)/ }).click()
+  await page.getByRole('button', { name: /Walking video/ }).click()
   await page.locator('input[type=file][multiple]').setInputFiles(VIDEO)
   await expect(page.locator('video[controls]').first()).toBeVisible()
   await page.getByText('What did you notice?').click()
@@ -46,10 +46,13 @@ test('farmer registers, adds farm and animal, records a walking video and sees t
 
   await expect(page).toHaveURL(/recordings\//, { timeout: 30_000 })
   // Real backend status, polled until the worker finishes
-  await expect(page.getByText(/Result ready|Please record again/)).toBeVisible({ timeout: 60_000 })
+  await expect(page.getByText(/Result ready|Please record again/).first()).toBeVisible({ timeout: 60_000 })
   await expect(page.getByText('Contact a veterinarian')).toBeVisible()
-  await expect(page.getByText('Walking (lameness) screening')).toBeVisible()
-  await expect(page.getByText(/not available yet \(no validated model\)/)).toBeVisible()
+  // The video is a synthetic canvas animation with no cow: with the lameness model installed it must abstain with a
+  // reason (never a score); without model files it reports the model as unavailable.
+  const card = page.getByTestId('model-run-card').first()
+  await expect(card.getByText(/Needs a new recording|Unavailable/)).toBeVisible({ timeout: 60_000 })
+  await expect(card.getByText(/^\d\.\d+ \/ 5$/)).toHaveCount(0)
 
   await page.getByRole('button', { name: 'Open animal history' }).click()
   await expect(page.getByText('Recording checked')).toBeVisible()

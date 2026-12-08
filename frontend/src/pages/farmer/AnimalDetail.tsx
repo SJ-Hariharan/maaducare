@@ -2,13 +2,15 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { FileText, HeartPulse, ShieldCheck, Video } from 'lucide-react'
 import { useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
-import { api, openReport } from '../../api/client'
-import type { Animal, Case, Policy, Recording, TimelineEvent } from '../../api/types'
+import { api, deleteMuzzleTemplate, getAnimalModelRuns, getMuzzleTemplates, openReport } from '../../api/client'
+import type { Animal, Case, ModelRunOut, Policy, Recording, TimelineEvent } from '../../api/types'
 import { AnimalAvatar } from '../../components/AnimalAvatar'
 import { SectionTitle } from '../../components/Layout'
 import { Button, Card, DemoTag, ErrorNotice, Field, Input, Notice, PageHeader, Select, Spinner, TriageBadge } from '../../components/ui'
 import { fmtDate, fmtDateTime } from '../../lib/format'
 import { useI18n } from '../../i18n'
+import { ModelRunCard } from '../../components/ModelRunCard'
+import { useAuth } from '../../lib/auth'
 
 export function Timeline({ animalId }: { animalId: string }) {
   const { t, lang } = useI18n()
@@ -22,7 +24,7 @@ export function Timeline({ animalId }: { animalId: string }) {
   return (
     <ol className="relative space-y-3 border-l-2 border-line pl-4">
       {data.map((e) => {
-        const link = e.ref_type === 'recording' ? `/recordings/${e.ref_id}` : e.ref_type === 'observation' ? `/observations/${e.ref_id}`
+        const link = e.ref_type === 'recording' ? `/recordings/${e.ref_id}` : e.ref_type === 'model_run' && e.summary.recording_id ? `/recordings/${e.summary.recording_id}` : e.ref_type === 'observation' ? `/observations/${e.ref_id}`
           : e.ref_type === 'insurance_case' ? `/insurance/${e.ref_id}` : null
         const body = (
           <div>
@@ -31,6 +33,8 @@ export function Timeline({ animalId }: { animalId: string }) {
               {e.summary.triage_level && <TriageBadge level={e.summary.triage_level} />}
               {e.summary.status && <span className="text-xs font-normal text-muted">{t(`status.${e.summary.status}`)}</span>}
               {e.summary.purpose && <span className="text-xs font-normal text-muted">{t(`record.purpose.${e.summary.purpose}`)}</span>}
+              {e.summary.task && <span className="text-xs font-normal text-muted">{t(`model.${e.summary.task}`)}</span>}
+              {e.summary.model_status && <span className="text-xs font-normal text-muted">{t(`model.status.${e.summary.model_status}`)}</span>}
               {e.summary.score && <span className="text-xs font-normal">BCS {e.summary.score}</span>}
               {e.summary.reference && <span className="text-xs font-normal">{e.summary.reference}</span>}
               {e.summary.to && <span className="text-xs font-normal">{t(`animal.status.${e.summary.to}`)}</span>}
@@ -153,13 +157,17 @@ export function AnimalDetailPage() {
   const { id = '' } = useParams()
   const { t, lang } = useI18n()
   const { data: a, isLoading, error, refetch } = useQuery({ queryKey: ['animal', id], queryFn: () => api<Animal>(`/animals/${id}`) })
+  const { user } = useAuth()
   const recs = useQuery({ queryKey: ['recordings', id], queryFn: () => api<Recording[]>(`/recordings?animal_id=${id}&limit=10`) })
   const cases = useQuery({ queryKey: ['cases', id], queryFn: () => api<Case[]>(`/insurance/cases?animal_id=${id}`) })
+  const modelRuns = useQuery({ queryKey: ['model-runs-animal', id], queryFn: () => getAnimalModelRuns(id) })
+  const templates = useQuery({ queryKey: ['muzzle-templates', id], queryFn: () => getMuzzleTemplates(id) })
   const qc = useQueryClient()
   const setPhoto = useMutation({
     mutationFn: (mediaId: string) => api(`/animals/${id}`, { method: 'PATCH', body: { profile_media_id: mediaId } }),
     onSuccess: () => { qc.invalidateQueries({ queryKey: ['animal', id] }); qc.invalidateQueries({ queryKey: ['animals'] }) },
   })
+  const removeTemplate = useMutation({ mutationFn: deleteMuzzleTemplate, onSuccess: () => { void qc.invalidateQueries({ queryKey: ['muzzle-templates', id] }) } })
   if (isLoading) return <Spinner />
   if (error || !a) return <ErrorNotice error={error} onRetry={refetch} />
   const photos = recs.data?.flatMap((r) => r.media.filter((m) => m.kind === 'image' && m.upload_status === 'stored')) ?? []
@@ -214,6 +222,11 @@ export function AnimalDetailPage() {
         {t('animal.history')}
       </SectionTitle>
       <Card><Timeline animalId={a.id} /></Card>
+
+      <SectionTitle>{t('model.section')}</SectionTitle>
+      <div className="space-y-2">{modelRuns.data?.map((r: ModelRunOut) => <ModelRunCard key={r.id} run={r} canCorrect={user?.role === 'vet' && a.viewer_can_add_health} onChanged={() => void modelRuns.refetch()} />)}{modelRuns.data?.length === 0 && <Card><p className="text-sm text-muted">{t('model.empty')}</p></Card>}</div>
+      <SectionTitle>{t('model.templates')} ({templates.data?.count ?? 0})</SectionTitle>
+      <div className="space-y-2">{templates.data?.items.map((x) => <Card key={x.id} className="flex items-center gap-3"><img src={x.thumb_url} alt="" className="size-16 rounded-lg object-cover"/><div className="min-w-0 flex-1 text-xs"><p>{x.model_version} · {t('model.quality_score')}: {x.quality_score}</p>{fmtDateTime(x.created_at, lang)}</div><Button size="md" variant="ghost" onClick={() => removeTemplate.mutate(x.id)}>{t('common.delete')}</Button></Card>)}{templates.data?.count === 0 && <Card><p className="text-sm text-muted">{t('model.templates.empty')}</p></Card>}</div>
 
       <SectionTitle action={<Link to={`/insurance/new?animal=${a.id}`} className="text-sm font-semibold text-leaf-700"><ShieldCheck className="mr-1 inline size-4" />{t('ins.open_case')}</Link>}>
         {t('animal.insurance')}

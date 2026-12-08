@@ -1,5 +1,5 @@
 import { api, ApiError } from '../api/client'
-import type { Observation, Recording } from '../api/types'
+import type { Observation, Recording, RecordingCreate } from '../api/types'
 import { createSlot, uploadBlob, type UploadProgress } from '../api/upload'
 import { hasObservation } from '../components/ObservationForm'
 import { drafts, type Draft } from './drafts'
@@ -33,9 +33,9 @@ export async function submitDraft(d: Draft, onProgress: (p: SubmitProgress) => v
       method: 'POST',
       signal,
       body: {
-        animal_id: d.animalId, purpose: d.purpose, consent_storage: true, consent_research: d.consentResearch,
+        animal_id: d.animalId, purpose: d.purpose, identity_mode: d.purpose === 'identity' ? (d.identityMode ?? 'enrol') : null, consent_storage: true, consent_research: d.consentResearch,
         observation_id: d.observationId ?? null, insurance_case_id: d.caseId ?? null, client_ref: d.id,
-      },
+      } satisfies RecordingCreate,
     })
     d.recordingId = r.id
     await drafts.save(d)

@@ -1,0 +1,24 @@
+{
+ "n_calib_photos": 862,
+ "min_side_px_percentiles_5_50_95": [
+  81.0,
+  225.5,
+  689.8999999999999
+ ],
+ "original_sharpness_percentiles_1_2_5_50": [
+  1.73,
+  1.92,
+  2.67,
+  48.61
+ ],
+ "n_phone_like_ge600px": 98,
+ "min_sharpness": 11.96,
+ "rejected_originals_ge600px": 0.02040816326530612,
+ "rejected_originals_all": 0.22505800464037123,
+ "ge600px_passing": {
+  "blur_sigma4": 0.42857142857142855,
+  "blur_sigma8": 0.17346938775510204,
+  "blur_0.5pct_side": 0.336734693877551,
+  "blur_1pct_side": 0.0
+ }
+}

@@ -90,6 +90,10 @@ class Settings(BaseSettings):
 
     # Experimental ML is never required. Disabled -> modules report "not run".
     ml_enabled: bool = True
+    # Trained model artifacts (docs/ML_CONTRACT.md): files are verified against app/model_registry.json.
+    model_dir: Path = Path("./var/models")
+    # Path of the same directory as seen by the media sandbox ("/models" in the sandbox container).
+    sandbox_model_dir: Path | None = None
 
     # Perceptual hash Hamming distance (64-bit pHash) at/below which images are "near duplicates".
     phash_near_duplicate_distance: int = 8

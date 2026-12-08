@@ -1,0 +1,134 @@
+{
+ "seed": 42,
+ "identities": {
+  "train": 141,
+  "calib": 47,
+  "test": 80
+ },
+ "models": {
+  "frozen_resnet50": {
+   "calib": {
+    "auc": 0.9700880594985842,
+    "eer": 0.08693737510638361
+   },
+   "thresholds_from_calib": {
+    "review_fpr_1pct": 0.7799534797668457,
+    "accept_fpr_0_1pct": 0.8215428590774536
+   },
+   "test": {
+    "auc": 0.9767619516655863,
+    "eer": 0.0769769971548509,
+    "n_genuine": 18186,
+    "n_impostor": 1083684,
+    "at_review": {
+     "tpr": 0.8440008797976465,
+     "fpr": 0.007988491109954563
+    },
+    "at_accept": {
+     "tpr": 0.7507423292642692,
+     "fpr": 0.0009541526865765297
+    },
+    "cross_burst": {
+     "n_genuine": 4603,
+     "n_animals": null,
+     "auc_vs_all_impostors": 0.937990924882899,
+     "tpr_at_review": 0.6804258092548338,
+     "tpr_at_accept": 0.5585487725396481
+    },
+    "cross_camera": {
+     "n_genuine": 306,
+     "n_animals": null,
+     "auc_vs_all_impostors": 0.9623522013857693,
+     "tpr_at_review": 0.5359477124183006,
+     "tpr_at_accept": 0.20588235294117646
+    },
+    "open_set": {
+     "enrolled_animals": 40,
+     "templates_per_animal": 3,
+     "known_queries": {
+      "n": 639,
+      "rank1": 0.9107981220657277,
+      "rank5": 0.9530516431924883,
+      "true_above_review": 0.8904538341158059,
+      "true_above_accept": 0.8200312989045383,
+      "wrong_above_accept": 0.08763693270735524
+     },
+     "new_animal_queries": {
+      "n": 726,
+      "any_above_review": 0.2988980716253444,
+      "any_above_accept": 0.030303030303030304
+     }
+    }
+   }
+  },
+  "finetuned_resnet50_arcface": {
+   "calib": {
+    "auc": 0.9882186765315129,
+    "eer": 0.04740440162251908
+   },
+   "thresholds_from_calib": {
+    "review_fpr_1pct": 0.38863733410835266,
+    "accept_fpr_0_1pct": 0.5159723162651062
+   },
+   "test": {
+    "auc": 0.9733595860156552,
+    "eer": 0.05562506299080233,
+    "n_genuine": 18186,
+    "n_impostor": 1083684,
+    "at_review": {
+     "tpr": 0.9128450456395029,
+     "fpr": 0.010870327512448279
+    },
+    "at_accept": {
+     "tpr": 0.845485538326185,
+     "fpr": 0.001977513740167798
+    },
+    "cross_burst": {
+     "n_genuine": 4603,
+     "n_animals": null,
+     "auc_vs_all_impostors": 0.9003181274829777,
+     "tpr_at_review": 0.73712796002607,
+     "tpr_at_accept": 0.654355854877254
+    },
+    "cross_camera": {
+     "n_genuine": 306,
+     "n_animals": null,
+     "auc_vs_all_impostors": 0.997208396833141,
+     "tpr_at_review": 0.9379084967320261,
+     "tpr_at_accept": 0.8790849673202614
+    },
+    "open_set": {
+     "enrolled_animals": 40,
+     "templates_per_animal": 3,
+     "known_queries": {
+      "n": 639,
+      "rank1": 0.9374021909233177,
+      "rank5": 0.9561815336463224,
+      "true_above_review": 0.945226917057903,
+      "true_above_accept": 0.9311424100156495,
+      "wrong_above_accept": 0.07981220657276995
+     },
+     "new_animal_queries": {
+      "n": 726,
+      "any_above_review": 0.6046831955922864,
+      "any_above_accept": 0.15977961432506887
+     }
+    }
+   }
+  }
+ },
+ "selected_on_calib_eer": "finetuned_resnet50_arcface",
+ "onnx": {
+  "file": "muzzle_embedder_v1.onnx",
+  "sha256": "7856c8c5d439fc25f3ca10033d00376c2ab6e6709fb24b639593244a5abead48",
+  "dim": 512,
+  "max_abs_diff_vs_torch": 7.003545761108398e-07,
+  "cpu_ms_per_image": 70.5
+ },
+ "env": {
+  "python": "3.12.15",
+  "torch": "2.15.0",
+  "torchvision": "0.29.2",
+  "onnxruntime": "1.32.0"
+ }
+}

@@ -1,0 +1,86 @@
+{
+ "classes": [
+  "muzzle",
+  "rear_top",
+  "side",
+  "other"
+ ],
+ "counts": {
+  "train": [
+   564,
+   1261,
+   138,
+   452
+  ],
+  "test": [
+   240,
+   239,
+   42,
+   96
+  ]
+ },
+ "test_confusion": [
+  [
+   240,
+   0,
+   0,
+   0
+  ],
+  [
+   0,
+   239,
+   0,
+   0
+  ],
+  [
+   0,
+   0,
+   42,
+   0
+  ],
+  [
+   0,
+   0,
+   2,
+   94
+  ]
+ ],
+ "per_class": {
+  "muzzle": {
+   "recall": 1.0,
+   "precision": 1.0,
+   "n": 240
+  },
+  "rear_top": {
+   "recall": 1.0,
+   "precision": 1.0,
+   "n": 239
+  },
+  "side": {
+   "recall": 1.0,
+   "precision": 0.9545454545454546,
+   "n": 42
+  },
+  "other": {
+   "recall": 0.9791666666666666,
+   "precision": 1.0,
+   "n": 96
+  }
+ },
+ "task_acceptance_at_0_5": {
+  "muzzle": {
+   "accept_true": 1.0,
+   "accept_false": 0.0
+  },
+  "rear_top": {
+   "accept_true": 1.0,
+   "accept_false": 0.0
+  }
+ },
+ "onnx_vs_sklearn_max_abs_diff": 1.1920928955078125e-07,
+ "sha256": "6555d73360dd056689b06335f49f73e241870a73d76cf52d7d21c6126dccdab7",
+ "torch": "2.15.0",
+ "torchvision": "0.29.2",
+ "seed": 42,
+ "weights": "https://download.pytorch.org/models/mobilenet_v3_large-5c1a4163.pth"
+}

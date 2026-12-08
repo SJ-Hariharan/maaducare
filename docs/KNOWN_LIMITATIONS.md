@@ -7,11 +7,12 @@
 | Media-quality and suitability checks | Operational heuristics (brightness, contrast, Laplacian sharpness, frame difference). Thresholds were set by the team, **not validated** against expert judgement of usable recordings |
 | Health triage rules | Operational, transparent, unit-tested for behaviour. Rule content and cut-offs (e.g. fever ≥ 39.5 °C) were written by the team and **must be reviewed by veterinarians** before field use |
 | Heat-stress advisory | Operational with live Open-Meteo data. Thresholds come from published studies (Zimbelman 2009, Armstrong 1994 as cited, Dash 2016) on other populations; **not validated** for Tamil Nadu crossbred/indigenous cattle or buffalo. Regional forecast ≠ shed microclimate |
+| View gate for muzzle/BCS input (1.0.0) | Experimental input check. Classes come from different datasets, so near-perfect held-out accuracy partly reflects the source; off-domain photos untested (ml/gate/) |
 | Animal-presence detector | Experimental, disabled unless PyTorch + weights are installed; COCO-trained, not validated on Indian breeds |
-| Lameness / gait screening | **Not available.** No validated model; the app says so and stores the video for a vet |
+| Lameness from video (model 1.0.0) | **Experimental, in the app.** Silhouette gait features + linear head trained on 30 UBC cows (CC BY 4.0). Leave-one-session-out: MAE 0.294 vs 0.317 for the mean, AUC 0.81 for GS ≥ 2.5, sensitivity 5/7, specificity 18/23, permutation p = 0.04. Under-scores severe lameness. Abstains on non-side views, several animals, a cow not walking, short or corrupt video. Not validated on Indian cattle, phones or farms (ml/lameness/) |
 | Mastitis | **Not detected** from video. Only farmer-reported signs → referral guidance |
-| Body condition score | Manual entry only; no visual scoring |
-| Muzzle identity matching | Offline evaluation on a public US beef-cattle dataset only (docs/AI_EVALUATION.md). **Not integrated** into the app and not usable for insurance decisions |
+| Body condition score from photo/video (model 1.0.0) | **Experimental, in the app.** Fine-tuned ResNet-50 on parlour-camera RGB frames (Ruchay, CC BY 4.0). Test visit MAE 0.159 (ridge 0.196, mean 0.326). **No training labels below 2.75**; phone photos are out of domain and unvalidated; the vet can correct it (ml/bcs/) |
+| Muzzle identity (model 1.0.0) | **Experimental, in the app, candidate retrieval for human review only.** Never asserts identity or ownership; not used in insurance decisions. With 40 enrolled animals, ~12 % of new-animal queries show a candidate and ~30 % of genuine re-photographs fall below the review threshold (ml/muzzle/EVALUATION.md). One beef herd, research cameras; phone photos unvalidated |
 | Pashu Aadhaar | Stored as entered (format check only); no government-system verification exists in this build |
 | Tamil text | Written by the team and by Codex (upload, retry, staff-workflow and session-expiry strings added 2026-12-07); all needs review by native-speaking extension staff |
 

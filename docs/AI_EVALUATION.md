@@ -9,9 +9,16 @@ Status classes used throughout the product:
 | Exact / near-duplicate evidence (SHA-256, 64-bit DCT pHash ≤ 8) | Operational | pHash threshold chosen on synthetic tests; robust to resize/recompression, not to crops/rotation |
 | Triage | Operational (rules, no ML) | See services/triage.py; needs veterinary review |
 | Animal-presence detector (torchvision SSDLite, COCO "cow") | Experimental | Off unless PyTorch installed; not evaluated on Indian breeds |
-| Muzzle identity verification | **Offline research only** | Results below; not integrated |
-| Lameness / gait screening | Unavailable | No public dataset with a clear licence and vet labels for Indian cattle/buffalo was found |
-| Visual body-condition scoring | Unavailable | Public BCS sets are academic-only or unclear licence; BCS is manual |
+| Muzzle identity candidates (ONNX in the media sandbox) | Experimental (in the app) | Candidates for human review only; open-set thresholds from calib identities; ml/muzzle/EVALUATION.md |
+| Lameness gait score from video | Experimental (in the app) | UBC lameness videos (CC BY 4.0), 30 cows; ml/lameness/EVALUATION.md |
+| Visual body-condition score | Experimental (in the app) | Ruchay RGB parlour frames (CC BY 4.0); domain gap to phone photos; ml/bcs/EVALUATION.md |
+
+## Model release v1 (2026-12-08)
+Three models now run inside the no-network media sandbox via ONNX Runtime, each with a version, a SHA-256-verified
+artifact, a model card, an evaluation, an input-quality gate with abstention, and rollback (registry `enabled: false`
+leads to `not_run`): `ml/lameness/`, `ml/muzzle/`, `ml/bcs/`, plus the shared view gate `ml/gate/`. Dataset licences:
+`ml/DATASETS.md`. The section below records the earlier offline muzzle study (2026-11) and is kept for history; the
+deployed muzzle model and its thresholds are documented in `ml/muzzle/EVALUATION.md`.
 
 ## Why muzzle identity was chosen as the primary experiment
 Of the datasets the research agent checked (licences verified at source, 2026-11-25): Bristol coat-pattern sets (OpenCows2020, Cows2021) are

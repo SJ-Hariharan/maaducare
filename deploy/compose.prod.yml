@@ -24,6 +24,7 @@ x-app-env: &app-env
   MC_API_DOCS_ENABLED: "false"
   MC_STORAGE_BACKEND: s3
   MC_MEDIA_SANDBOX: spool
+  MC_SANDBOX_MODEL_DIR: /models   # model files as seen by the media-sandbox container (verified by SHA-256 there)
   MC_RATE_LIMIT_BACKEND: redis
   MC_JOBS_INLINE: "false"
   MC_DATABASE_REQUIRE_TLS: ${MC_DATABASE_REQUIRE_TLS:-false}   # false only because db is on the internal network below
@@ -135,7 +136,8 @@ services:
     command: ["python", "-I", "-m", "app.sandbox.server", "--spool", "/spool", "--timeout", "240"]
     network_mode: none
     environment: {}
-    volumes: ["spool:/spool"]
+    # Trained model files (docs/ML_CONTRACT.md): read-only, outside the image, SHA-256 checked against the registry.
+    volumes: ["spool:/spool", "${MC_MODEL_HOST_DIR:?set MC_MODEL_HOST_DIR (directory with the files in backend/app/model_registry.json)}:/models:ro"]
     tmpfs: ["/tmp:size=256m"]
     mem_limit: 2g
     memswap_limit: 2g

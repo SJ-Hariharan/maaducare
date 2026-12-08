@@ -6,7 +6,7 @@ import uuid
 from datetime import date, datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.models.enums import (
     AnimalStatus,
@@ -333,11 +333,20 @@ class BcsOut(ORM, BcsIn):
 class RecordingIn(BaseModel):
     animal_id: uuid.UUID
     purpose: RecordingPurpose
+    identity_mode: Literal["enrol", "query"] | None = None
     consent_storage: bool
     consent_research: bool = False
     observation_id: uuid.UUID | None = None
     insurance_case_id: uuid.UUID | None = None
     client_ref: str | None = Field(default=None, max_length=64)
+
+    @model_validator(mode="after")
+    def _identity_mode(self):
+        if self.purpose == RecordingPurpose.identity:
+            self.identity_mode = self.identity_mode or "enrol"
+        elif self.identity_mode is not None:
+            raise ValueError("identity_mode_only_for_identity")
+        return self
 
 
 class MediaSlotIn(BaseModel):
@@ -424,6 +433,62 @@ class RecordingOut(ORM):
     animal_name: str | None = None
     observation: ObservationOut | None = None
     retry_allowed: bool = False
+    identity_mode: Literal["enrol", "query"] | None = None
+
+
+class CorrectionIn(BaseModel):
+    value: float | str
+    note: str = Field(min_length=1, max_length=2000)
+
+class CorrectionOut(ORM):
+    id: uuid.UUID
+    run_id: uuid.UUID
+    reviewer_id: uuid.UUID
+    reviewer_name: str | None = None
+    value: float | str
+    note: str
+    created_at: datetime
+
+class IdentityDecisionIn(BaseModel):
+    decision: Literal["confirmed", "rejected", "undecided"]
+    candidate_animal_id: uuid.UUID | None = None
+    note: str | None = Field(default=None, max_length=2000)
+
+class IdentityQueryOut(ORM):
+    id: uuid.UUID
+    run_id: uuid.UUID
+    status: str
+    candidates: list
+    gallery_scope: dict
+    thresholds: dict
+    decision: str
+    decision_by: uuid.UUID | None
+    decision_note: str | None
+    decided_at: datetime | None
+    query_media: dict = {}
+
+class ModelInfoOut(BaseModel):
+    name: str
+    version: str
+    sha256: str
+
+class ModelRunOut(BaseModel):
+    id: uuid.UUID
+    recording_id: uuid.UUID
+    animal_id: uuid.UUID
+    media_asset_ids: list[uuid.UUID]
+    task: str
+    status: str
+    model: ModelInfoOut | None
+    quality: dict
+    output: dict | None
+    uncertainty: dict | None
+    failure_reason: str | None
+    limitations: list[str]
+    next_step: str
+    created_at: datetime
+    corrections: list[CorrectionOut] = []
+    identity: IdentityQueryOut | None = None
 
 
 # ---------- insurance ----------
@@ -517,6 +582,8 @@ class CaseDetailOut(CaseOut):
     checklist: dict
     registration_media: list[MediaOut]
     timeline: list[TimelineOut]
+    model_runs: list[ModelRunOut] = []
+    identity_queries: list[IdentityQueryOut] = []
 
 
 # ---------- environment ----------

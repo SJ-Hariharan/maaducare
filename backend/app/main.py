@@ -11,7 +11,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, PlainTextResponse
 
 from app.api import (animals, auth, environment, farms, institution, insurance, media, notifications, privacy,
-                     recordings)
+                     recordings, model_results)
 from app.core import audit
 from app.core import logging as mclog
 from app.core.config import get_settings
@@ -75,7 +75,7 @@ def create_app() -> FastAPI:
                          "query_keys": sorted(request.query_params.keys()), "request_id": rid})
         return resp
 
-    for r in (auth, farms, animals, recordings, media, insurance, environment, notifications, institution, privacy):
+    for r in (auth, farms, animals, recordings, media, insurance, environment, notifications, institution, privacy, model_results):
         app.include_router(r.router, prefix="/api/v1")
 
     @app.get("/api/health")

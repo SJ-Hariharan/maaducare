@@ -5,7 +5,7 @@ Indian smallholder dairy farmers (2–5 cattle/buffalo), with a separate review 
 veterinary, co-operative and insurance staff.
 
 Built by a four-member B.Tech AI & DS team (Pillar 2: Precision Livestock, Dairy Technology and Herd
-Profitability). **Status (2026-12-07): engineering-complete for the scoped workflows; not pilot-ready; not production-ready.**
+Profitability). **Status (2026-12-08): engineering-complete for the scoped workflows, with three experimental models; not pilot-ready; not production-ready.**
 All engineering gates passed, including a disposable production-topology rehearsal and CI on GitHub. No physical-phone,
 field, veterinary, Tamil or legal validation has been done yet. Production-grade engineering controls exist and are tested (see [docs/PRODUCTION_READINESS.md](docs/PRODUCTION_READINESS.md)),
 but a supervised pilot still needs the people- and account-dependent validation in
@@ -25,9 +25,20 @@ decisions). See [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMITATIONS.md).
 | Security & operations | Fail-closed production configuration, secrets as files, Redis-shared rate limits, media parsing only in an isolated sandbox (separate no-network container in production), private S3-compatible storage with streamed range-capable delivery, platform-admin reads audited, privacy requests + operator-executed erasure with legal holds, encrypted backups with a verified isolated restore, metrics for monitoring, CI with dependency/container/secret scanning |
 | Access control | Farmer-granted, scoped, revocable access per farm (owner only), with separate view and write health scopes; role ceilings so vet, insurer and co-op see different data; 404 for anything not accessible; password change and "sign out everywhere" revoke old sessions; logout clears cached data on shared phones |
 
-Experimental / unavailable (clearly labelled in the app): animal-presence detector (optional PyTorch
-model, off by default), automated lameness screening (**not available** — no validated model),
-muzzle-identity matching (offline evaluation only, see [docs/AI_EVALUATION.md](docs/AI_EVALUATION.md)).
+### Models (experimental decision support, added 2026-12-08)
+Three trained models run on CPU through ONNX Runtime inside the no-network media sandbox. Each has a model card, an
+evaluation produced by code on animal-grouped held-out data, an input-quality gate that abstains with a reason, and
+rollback. Results are stored with the model version and hash, shown to the farmer, the authorised vet (who can
+correct them) and, for case-linked recordings, the insurer as **decision support only**.
+
+| Model | What it does | Held-out result | Main limit |
+|---|---|---|---|
+| Lameness (`ml/lameness/`) | Gait score 1–5 from a side-view walking video | MAE 0.294 vs 0.317 for the mean; AUC 0.81; 30 cows | Tiny training set; under-scores severe lameness |
+| Muzzle (`ml/muzzle/`) | Candidates from your enrolled animals for **human review**; never asserts identity or ownership | 40-animal gallery: 12 % of new animals get a false candidate | One research herd; phone photos unvalidated |
+| BCS (`ml/bcs/`) | Body condition score from a rear-top photo/video | Visit MAE 0.159 vs 0.196 for the ridge baseline | Parlour-camera training data; no cows below 2.75 |
+
+Also experimental: the animal-presence detector (optional PyTorch model, off by default). Setup with models:
+[docs/submission/SETUP_AND_RUN.md](docs/submission/SETUP_AND_RUN.md); retrieval/rebuild: [ml/README.md](ml/README.md).
 
 ## Quick start (local, no Docker)
 
